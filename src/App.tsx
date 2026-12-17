@@ -112,21 +112,32 @@ export const App: React.FC = () => {
   }, [isDark]);
 
   // Only preview image processing when user explicitly selects an algorithm in process mode
+  // Debounced slightly (45ms) so dragging threshold/opacity sliders stays smooth at 60fps
   useEffect(() => {
     if (!originalCanvas || mode !== 'process' || !algorithm) {
       setProcessedCanvas(null);
       setProcessStats(null);
       return;
     }
-    const { canvas, stats } = runImageProcessing(originalCanvas, {
-      algorithm,
-      threshold,
-      maskOpacity,
-      transparentBg,
-      accentHex: themeSeed.hex,
-    });
-    setProcessedCanvas(canvas);
-    setProcessStats(stats);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      const { canvas, stats } = runImageProcessing(originalCanvas, {
+        algorithm,
+        threshold,
+        maskOpacity,
+        transparentBg,
+        accentHex: themeSeed.hex,
+      });
+      if (!cancelled) {
+        setProcessedCanvas(canvas);
+        setProcessStats(stats);
+      }
+    }, 45);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [originalCanvas, algorithm, threshold, maskOpacity, transparentBg, themeSeed.hex, mode]);
 
   const activeBaseCanvas = useMemo(

@@ -84,8 +84,27 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const startPtRef = useRef<Point | null>(null);
   const currentPtRef = useRef<Point | null>(null);
   const pointsRef = useRef<Point[]>([]);
+  const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<LayerItem | null>(null);
 
-  // Redraw main canvas whenever base, layers, or compare mode changes
+  // Rebuild cached committed snapshot ONLY when baseCanvas or layers change
+  const syncCommittedSnapshot = () => {
+    let snap = committedCanvasRef.current;
+    if (!snap) {
+      snap = document.createElement('canvas');
+      committedCanvasRef.current = snap;
+    }
+    if (snap.width !== baseCanvas.width || snap.height !== baseCanvas.height) {
+      snap.width = baseCanvas.width;
+      snap.height = baseCanvas.height;
+    }
+    const sCtx = snap.getContext('2d', { willReadFrequently: true });
+    if (!sCtx) return;
+    renderLayersToCanvas(sCtx, baseCanvas, layers);
+  };
+
+  // Fast blit from cached snapshot + overlay active draft/crop
   const redraw = (draft?: LayerItem | null) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -93,7 +112,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       canvas.width = baseCanvas.width;
       canvas.height = baseCanvas.height;
     }
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
     if (compareOriginal) {
@@ -102,7 +121,13 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       return;
     }
 
-    renderLayersToCanvas(ctx, baseCanvas, layers);
+    if (!committedCanvasRef.current) {
+      syncCommittedSnapshot();
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (committedCanvasRef.current) {
+      ctx.drawImage(committedCanvasRef.current, 0, 0);
+    }
 
     if (mode === 'transform' && cropRect) {
       drawCropOverlay(ctx, cropRect, accentHex);
@@ -144,8 +169,30 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   };
 
   useEffect(() => {
+    syncCommittedSnapshot();
     redraw(null);
-  }, [baseCanvas, originalCanvas, layers, compareOriginal, mode, cropRect, accentHex]);
+  }, [baseCanvas, layers]);
+
+  useEffect(() => {
+    redraw(null);
+  }, [originalCanvas, compareOriginal, mode, cropRect, accentHex]);
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleDraftRedraw = (draft: LayerItem | null) => {
+    pendingDraftRef.current = draft;
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      redraw(pendingDraftRef.current);
+    });
+  };
 
   const computeAspectCropRect = (start: Point, curr: Point): CropRect => {
     const cw = baseCanvas.width;
@@ -359,12 +406,19 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       onChangeCropRect(computeAspectCropRect(startPtRef.current, pt));
       return;
     }
-    pointsRef.current.push(pt);
+    const last = pointsRef.current[pointsRef.current.length - 1];
+    if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 2.5) {
+      pointsRef.current.push(pt);
+    }
     const draft = buildDraftLayer(startPtRef.current, pt, pointsRef.current);
-    redraw(draft);
+    scheduleDraftRedraw(draft);
   };
 
   const handlePointerUp = () => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
     if (!isDragging || !startPtRef.current || !currentPtRef.current) return;
     if (mode === 'transform') {
       const rect = computeAspectCropRect(startPtRef.current, currentPtRef.current);

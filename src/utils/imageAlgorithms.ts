@@ -112,8 +112,8 @@ export function runImageProcessing(
   const out = document.createElement('canvas');
   out.width = width;
   out.height = height;
-  const ctx = out.getContext('2d')!;
-  const srcCtx = source.getContext('2d')!;
+  const ctx = out.getContext('2d', { willReadFrequently: true })!;
+  const srcCtx = source.getContext('2d', { willReadFrequently: true })!;
   const srcData = srcCtx.getImageData(0, 0, width, height);
 
   let summary = '';
@@ -280,46 +280,67 @@ function computeSubjectMask(src: ImageData, feather: number) {
     samples.push([data[pR], data[pR + 1], data[pR + 2]]);
   }
 
-  // Quantize border samples into up to 6 dominant background prototypes
+  // Quantize border samples into up to 8 dominant background prototypes
   const bgPrototypes: [number, number, number][] = [];
-  for (const s of samples) {
-    const close = bgPrototypes.find(
-      (p) => Math.hypot(p[0] - s[0], p[1] - s[1], p[2] - s[2]) < 48
-    );
-    if (!close && bgPrototypes.length < 8) {
+  const protoThreshSq = 48 * 48;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    let isClose = false;
+    for (let j = 0; j < bgPrototypes.length; j++) {
+      const p = bgPrototypes[j];
+      const dr = p[0] - s[0];
+      const dg = p[1] - s[1];
+      const db = p[2] - s[2];
+      if (dr * dr + dg * dg + db * db < protoThreshSq) {
+        isClose = true;
+        break;
+      }
+    }
+    if (!isClose && bgPrototypes.length < 8) {
       bgPrototypes.push(s);
     }
   }
 
   const mask = new Float32Array(width * height);
   const cutoff = 28 + (100 - feather) * 0.85;
-  const softRange = 18 + feather * 0.35;
+  const invSoftRange = 1 / (18 + feather * 0.35);
   let minX = width;
   let minY = height;
   let maxX = 0;
   let maxY = 0;
   let fgCount = 0;
+  const protoCount = bgPrototypes.length;
+  const invW = 2 / width;
+  const invH = 2 / height;
 
   for (let y = 0; y < height; y++) {
-    // Center prior helps keep foreground centered subjects cohesive
-    const ny = (y / height - 0.5) * 2;
+    const ny = y * invH - 1;
+    const ny2 = ny * ny;
+    const rowOffset = y * width;
     for (let x = 0; x < width; x++) {
-      const nx = (x / width - 0.5) * 2;
-      const centerBoost = Math.max(0, 1 - Math.hypot(nx, ny) * 0.72) * 20;
-      const idx = y * width + x;
+      const nx = x * invW - 1;
+      const radial = Math.sqrt(nx * nx + ny2);
+      const centerBoost = radial < 1.388 ? (1 - radial * 0.72) * 20 : 0;
+      const idx = rowOffset + x;
       const p = idx * 4;
       const r = data[p];
       const g = data[p + 1];
       const b = data[p + 2];
 
-      let minDist = 999;
-      for (const bg of bgPrototypes) {
-        const dist = Math.hypot(r - bg[0], g - bg[1], b - bg[2]);
-        if (dist < minDist) minDist = dist;
+      let minDistSq = 999999;
+      for (let k = 0; k < protoCount; k++) {
+        const bg = bgPrototypes[k];
+        const dr = r - bg[0];
+        const dg = g - bg[1];
+        const db = b - bg[2];
+        const dSq = dr * dr + dg * dg + db * db;
+        if (dSq < minDistSq) minDistSq = dSq;
       }
 
-      const score = minDist + centerBoost;
-      const m = Math.max(0, Math.min(1, (score - cutoff) / softRange));
+      const score = Math.sqrt(minDistSq) + centerBoost;
+      let m = (score - cutoff) * invSoftRange;
+      if (m < 0) m = 0;
+      else if (m > 1) m = 1;
       mask[idx] = m;
       if (m > 0.55) {
         fgCount++;
@@ -357,12 +378,14 @@ function runSobelEdge(
   const out = new ImageData(width, height);
   const o = out.data;
   const thresh = (100 - thresholdPct) * 1.9 + 18;
+  const threshSq = thresh * thresh;
   const [ar, ag, ab] = hexToRgb(accentHex);
-  const bgKeep = (100 - blendPct) / 100;
+  const bgKeep = ((100 - blendPct) / 100) * 0.3;
 
   for (let y = 1; y < height - 1; y++) {
+    const rowOffset = y * width;
     for (let x = 1; x < width - 1; x++) {
-      const i = y * width + x;
+      const i = rowOffset + x;
       const gx =
         -gray[i - width - 1] +
         gray[i - width + 1] -
@@ -377,18 +400,19 @@ function runSobelEdge(
         gray[i + width - 1] +
         2 * gray[i + width] +
         gray[i + width + 1];
-      const mag = Math.hypot(gx, gy);
+      const magSq = gx * gx + gy * gy;
       const p = i * 4;
-      if (mag > thresh) {
+      if (magSq > threshSq) {
+        const mag = Math.sqrt(magSq);
         const strength = Math.min(1, (mag - thresh) / 160);
-        o[p] = Math.round(ar * 0.35 + 255 * 0.65 * strength);
-        o[p + 1] = Math.round(ag * 0.35 + 255 * 0.65 * strength);
-        o[p + 2] = Math.round(ab * 0.35 + 255 * 0.65 * strength);
+        o[p] = Math.round(ar * 0.35 + 165.75 * strength);
+        o[p + 1] = Math.round(ag * 0.35 + 165.75 * strength);
+        o[p + 2] = Math.round(ab * 0.35 + 165.75 * strength);
         o[p + 3] = 255;
       } else {
-        o[p] = Math.round(data[p] * bgKeep * 0.3 + 18);
-        o[p + 1] = Math.round(data[p + 1] * bgKeep * 0.3 + 18);
-        o[p + 2] = Math.round(data[p + 2] * bgKeep * 0.3 + 24);
+        o[p] = Math.round(data[p] * bgKeep + 18);
+        o[p + 1] = Math.round(data[p + 1] * bgKeep + 18);
+        o[p + 2] = Math.round(data[p + 2] * bgKeep + 24);
         o[p + 3] = 255;
       }
     }
