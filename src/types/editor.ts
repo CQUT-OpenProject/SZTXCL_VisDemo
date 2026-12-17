@@ -2,7 +2,9 @@ export type EditorMode = 'process' | 'mosaic' | 'annotate' | 'pen';
 
 export type ProcessAlgorithm = 'segment' | 'edge' | 'detect' | 'match';
 
-export type MosaicStyle = 'box' | 'brush' | 'blur';
+export type MosaicShape = 'rect' | 'brush';
+
+export type MosaicEffect = 'pixel' | 'blur';
 
 export type AnnotateTool = 'rect' | 'arrow' | 'pen' | 'eraser';
 
@@ -96,6 +98,14 @@ export type LayerItem =
       y: number;
       w: number;
       h: number;
+      blurRadius: number;
+    }
+  | {
+      id: string;
+      kind: 'blur-brush';
+      label: string;
+      points: Point[];
+      brushSize: number;
       blurRadius: number;
     };
 

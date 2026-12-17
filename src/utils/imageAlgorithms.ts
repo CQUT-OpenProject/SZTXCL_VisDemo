@@ -544,6 +544,8 @@ export function renderLayersToCanvas(
       applyPixelMosaicBrush(ctx, layer.points, layer.brushSize, layer.pixelSize);
     } else if (layer.kind === 'blur-rect') {
       applyBlurRect(ctx, layer.x, layer.y, layer.w, layer.h, layer.blurRadius);
+    } else if (layer.kind === 'blur-brush') {
+      applyBlurBrush(ctx, layer.points, layer.brushSize, layer.blurRadius);
     } else if (layer.kind === 'rect') {
       ctx.save();
       ctx.strokeStyle = layer.color;
@@ -674,6 +676,66 @@ export function applyBlurRect(
   ctx.filter = `blur(${Math.max(4, radius)}px)`;
   ctx.drawImage(ctx.canvas, 0, 0);
   ctx.restore();
+}
+
+export function applyBlurBrush(
+  ctx: CanvasRenderingContext2D,
+  points: Point[],
+  brushSize: number,
+  radius: number
+): void {
+  if (points.length === 0) return;
+  const r = Math.max(8, brushSize / 2);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    if (p.x - r < minX) minX = p.x - r;
+    if (p.y - r < minY) minY = p.y - r;
+    if (p.x + r > maxX) maxX = p.x + r;
+    if (p.y + r > maxY) maxY = p.y + r;
+  }
+  const pad = Math.ceil(radius * 2);
+  const x = Math.max(0, Math.floor(minX) - pad);
+  const y = Math.max(0, Math.floor(minY) - pad);
+  const w = Math.min(ctx.canvas.width - x, Math.ceil(maxX - x) + pad);
+  const h = Math.min(ctx.canvas.height - y, Math.ceil(maxY - y) + pad);
+  if (w < 2 || h < 2) return;
+
+  const blurred = document.createElement('canvas');
+  blurred.width = w;
+  blurred.height = h;
+  const bCtx = blurred.getContext('2d')!;
+  bCtx.filter = `blur(${Math.max(4, radius)}px)`;
+  bCtx.drawImage(ctx.canvas, x, y, w, h, 0, 0, w, h);
+
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = w;
+  maskCanvas.height = h;
+  const mCtx = maskCanvas.getContext('2d')!;
+  mCtx.fillStyle = '#000';
+  mCtx.strokeStyle = '#000';
+  mCtx.lineCap = 'round';
+  mCtx.lineJoin = 'round';
+  mCtx.lineWidth = brushSize;
+
+  if (points.length === 1) {
+    mCtx.beginPath();
+    mCtx.arc(points[0].x - x, points[0].y - y, r, 0, Math.PI * 2);
+    mCtx.fill();
+  } else {
+    mCtx.beginPath();
+    mCtx.moveTo(points[0].x - x, points[0].y - y);
+    for (let i = 1; i < points.length; i++) {
+      mCtx.lineTo(points[i].x - x, points[i].y - y);
+    }
+    mCtx.stroke();
+  }
+
+  mCtx.globalCompositeOperation = 'source-in';
+  mCtx.drawImage(blurred, 0, 0);
+  ctx.drawImage(maskCanvas, x, y);
 }
 
 export function drawArrow(

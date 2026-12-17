@@ -3,11 +3,13 @@ import type {
   AnnotateTool,
   EditorMode,
   LayerItem,
-  MosaicStyle,
+  MosaicEffect,
+  MosaicShape,
   PenStyle,
   Point,
 } from '../types/editor';
 import {
+  applyBlurBrush,
   applyBlurRect,
   applyPixelMosaicBrush,
   applyPixelMosaicRect,
@@ -22,8 +24,10 @@ interface EditorCanvasProps {
   originalCanvas: HTMLCanvasElement;
   layers: LayerItem[];
   mode: EditorMode;
-  mosaicStyle: MosaicStyle;
+  mosaicShape: MosaicShape;
+  mosaicEffect: MosaicEffect;
   mosaicPixelSize: number;
+  mosaicBlurRadius: number;
   mosaicBrushSize: number;
   annotateTool: AnnotateTool;
   penStyle: PenStyle;
@@ -42,8 +46,10 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   originalCanvas,
   layers,
   mode,
-  mosaicStyle,
+  mosaicShape,
+  mosaicEffect,
   mosaicPixelSize,
+  mosaicBlurRadius,
   mosaicBrushSize,
   annotateTool,
   penStyle,
@@ -100,6 +106,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         ctx.setLineDash([8, 5]);
         ctx.strokeRect(draft.x, draft.y, draft.w, draft.h);
         ctx.restore();
+      } else if (draft.kind === 'blur-brush') {
+        applyBlurBrush(ctx, draft.points, draft.brushSize, draft.blurRadius);
       } else if (draft.kind === 'rect') {
         ctx.save();
         ctx.strokeStyle = draft.color;
@@ -135,11 +143,11 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     const scaledStroke = Math.round(strokeWidth * scaleFactor);
 
     if (mode === 'mosaic') {
-      if (mosaicStyle === 'box') {
+      if (mosaicShape === 'rect' && mosaicEffect === 'pixel') {
         return {
           id,
           kind: 'mosaic-rect',
-          label: `框选马赛克`,
+          label: '矩形块状马赛克',
           x: start.x,
           y: start.y,
           w: curr.x - start.x,
@@ -147,11 +155,23 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           pixelSize: Math.round(mosaicPixelSize * scaleFactor),
         };
       }
-      if (mosaicStyle === 'brush') {
+      if (mosaicShape === 'rect' && mosaicEffect === 'blur') {
+        return {
+          id,
+          kind: 'blur-rect',
+          label: '矩形高斯模糊',
+          x: start.x,
+          y: start.y,
+          w: curr.x - start.x,
+          h: curr.y - start.y,
+          blurRadius: Math.max(4, Math.round(mosaicBlurRadius * scaleFactor)),
+        };
+      }
+      if (mosaicShape === 'brush' && mosaicEffect === 'pixel') {
         return {
           id,
           kind: 'mosaic-brush',
-          label: `涂抹马赛克`,
+          label: '画笔块状马赛克',
           points: [...pts],
           brushSize: Math.round(mosaicBrushSize * scaleFactor),
           pixelSize: Math.round(mosaicPixelSize * scaleFactor),
@@ -159,13 +179,11 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       }
       return {
         id,
-        kind: 'blur-rect',
-        label: `高斯模糊`,
-        x: start.x,
-        y: start.y,
-        w: curr.x - start.x,
-        h: curr.y - start.y,
-        blurRadius: Math.max(6, Math.round(mosaicPixelSize * 0.7)),
+        kind: 'blur-brush',
+        label: '画笔高斯模糊',
+        points: [...pts],
+        brushSize: Math.round(mosaicBrushSize * scaleFactor),
+        blurRadius: Math.max(4, Math.round(mosaicBlurRadius * scaleFactor)),
       };
     }
 

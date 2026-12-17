@@ -20,7 +20,8 @@ import {
   type AnnotateTool,
   type EditorMode,
   type LayerItem,
-  type MosaicStyle,
+  type MosaicEffect,
+  type MosaicShape,
   type PenStyle,
   type ProcessAlgorithm,
   type ProcessStats,
@@ -59,9 +60,11 @@ export const App: React.FC = () => {
   const [maskOpacity, setMaskOpacity] = useState(45);
   const [transparentBg, setTransparentBg] = useState(false);
 
-  // Mosaic Controls
-  const [mosaicStyle, setMosaicStyle] = useState<MosaicStyle>('box');
+  // Mosaic Controls (1+1: shape + effect)
+  const [mosaicShape, setMosaicShape] = useState<MosaicShape>('rect');
+  const [mosaicEffect, setMosaicEffect] = useState<MosaicEffect>('pixel');
   const [mosaicPixelSize, setMosaicPixelSize] = useState(16);
+  const [mosaicBlurRadius, setMosaicBlurRadius] = useState(12);
   const [mosaicBrushSize, setMosaicBrushSize] = useState(32);
 
   // Annotation & Pen Controls
@@ -277,16 +280,33 @@ export const App: React.FC = () => {
     }
     const w = activeBaseCanvas.width;
     const h = activeBaseCanvas.height;
-    handleAddLayer({
-      id: `smart-mosaic-${Date.now()}`,
-      kind: 'mosaic-rect',
-      label: '一键智能打码',
-      x: Math.round(w * 0.36),
-      y: Math.round(h * 0.44),
-      w: Math.round(w * 0.28),
-      h: Math.round(h * 0.16),
-      pixelSize: Math.max(14, Math.round((mosaicPixelSize * w) / 760)),
-    });
+    const x = Math.round(w * 0.36);
+    const y = Math.round(h * 0.44);
+    const rw = Math.round(w * 0.28);
+    const rh = Math.round(h * 0.16);
+    if (mosaicEffect === 'blur') {
+      handleAddLayer({
+        id: `smart-blur-${Date.now()}`,
+        kind: 'blur-rect',
+        label: '一键高斯模糊',
+        x,
+        y,
+        w: rw,
+        h: rh,
+        blurRadius: Math.max(8, Math.round((mosaicBlurRadius * w) / 760)),
+      });
+    } else {
+      handleAddLayer({
+        id: `smart-mosaic-${Date.now()}`,
+        kind: 'mosaic-rect',
+        label: '一键块状马赛克',
+        x,
+        y,
+        w: rw,
+        h: rh,
+        pixelSize: Math.max(14, Math.round((mosaicPixelSize * w) / 760)),
+      });
+    }
     showToast('已在焦点区域添加一键快速打码');
   };
 
@@ -330,7 +350,14 @@ export const App: React.FC = () => {
       return processStats ? processStats.summary : '原图预览 · 请在右侧选择处理算法';
     }
     if (mode === 'mosaic') {
-      return `快速打码 · 已添加 ${layers.filter((l) => l.kind.includes('mosaic') || l.kind === 'blur-rect').length} 处`;
+      const count = layers.filter(
+        (l) =>
+          l.kind === 'mosaic-rect' ||
+          l.kind === 'mosaic-brush' ||
+          l.kind === 'blur-rect' ||
+          l.kind === 'blur-brush'
+      ).length;
+      return `快速打码 · ${mosaicShape === 'rect' ? '矩形框' : '画笔'} + ${mosaicEffect === 'pixel' ? '块状马赛克' : '高斯模糊'} · 已添加 ${count} 处`;
     }
     if (mode === 'annotate') return '快速批注 · 拖拽绘制矩形框 / 箭头';
     return '简易钢笔 · 平滑手绘曲线';
@@ -513,8 +540,10 @@ export const App: React.FC = () => {
               originalCanvas={rawOriginalCanvas}
               layers={layers}
               mode={mode}
-              mosaicStyle={mosaicStyle}
+              mosaicShape={mosaicShape}
+              mosaicEffect={mosaicEffect}
               mosaicPixelSize={mosaicPixelSize}
+              mosaicBlurRadius={mosaicBlurRadius}
               mosaicBrushSize={mosaicBrushSize}
               annotateTool={annotateTool}
               penStyle={penStyle}
@@ -711,48 +740,88 @@ export const App: React.FC = () => {
             <>
               <div className="panel-header">
                 <span className="panel-title">快速打码</span>
-                <span className="panel-sub">在画布拖拽打码</span>
-              </div>
-
-              <div className="chip-row">
-                <button
-                  className={`tool-chip ${mosaicStyle === 'box' ? 'active' : ''}`}
-                  onClick={() => setMosaicStyle('box')}
-                >
-                  框选打码
-                </button>
-                <button
-                  className={`tool-chip ${mosaicStyle === 'brush' ? 'active' : ''}`}
-                  onClick={() => setMosaicStyle('brush')}
-                >
-                  涂抹打码
-                </button>
-                <button
-                  className={`tool-chip ${mosaicStyle === 'blur' ? 'active' : ''}`}
-                  onClick={() => setMosaicStyle('blur')}
-                >
-                  高斯模糊
-                </button>
+                <span className="panel-sub">
+                  {mosaicShape === 'rect' ? '矩形框' : '画笔'} + {mosaicEffect === 'pixel' ? '块状马赛克' : '高斯模糊'}
+                </span>
               </div>
 
               <div className="slider-block">
                 <div className="slider-label-row">
-                  <span>{mosaicStyle === 'blur' ? '模糊强度' : '马赛克颗粒大小'}</span>
-                  <span className="slider-value">{mosaicPixelSize} px</span>
+                  <span>绘制方式</span>
                 </div>
-                <mdui-slider
-                  min={8}
-                  max={42}
-                  step={1}
-                  value={mosaicPixelSize}
-                  onInput={(e: React.FormEvent<HTMLElement>) => {
-                    const v = Number((e.currentTarget as HTMLInputElement).value);
-                    if (!Number.isNaN(v)) setMosaicPixelSize(Math.max(8, Math.min(42, Math.round(v))));
-                  }}
-                />
+                <div className="chip-row">
+                  <button
+                    className={`tool-chip ${mosaicShape === 'rect' ? 'active' : ''}`}
+                    onClick={() => setMosaicShape('rect')}
+                  >
+                    <Square size={14} /> 矩形框
+                  </button>
+                  <button
+                    className={`tool-chip ${mosaicShape === 'brush' ? 'active' : ''}`}
+                    onClick={() => setMosaicShape('brush')}
+                  >
+                    <PenTool size={14} /> 画笔
+                  </button>
+                </div>
               </div>
 
-              {mosaicStyle === 'brush' && (
+              <div className="slider-block">
+                <div className="slider-label-row">
+                  <span>打码效果</span>
+                </div>
+                <div className="chip-row">
+                  <button
+                    className={`tool-chip ${mosaicEffect === 'pixel' ? 'active' : ''}`}
+                    onClick={() => setMosaicEffect('pixel')}
+                  >
+                    <Grid2x2 size={14} /> 块状马赛克
+                  </button>
+                  <button
+                    className={`tool-chip ${mosaicEffect === 'blur' ? 'active' : ''}`}
+                    onClick={() => setMosaicEffect('blur')}
+                  >
+                    <Sparkles size={14} /> 高斯模糊
+                  </button>
+                </div>
+              </div>
+
+              {mosaicEffect === 'pixel' ? (
+                <div className="slider-block">
+                  <div className="slider-label-row">
+                    <span>马赛克颗粒大小</span>
+                    <span className="slider-value">{mosaicPixelSize} px</span>
+                  </div>
+                  <mdui-slider
+                    min={8}
+                    max={42}
+                    step={1}
+                    value={mosaicPixelSize}
+                    onInput={(e: React.FormEvent<HTMLElement>) => {
+                      const v = Number((e.currentTarget as HTMLInputElement).value);
+                      if (!Number.isNaN(v)) setMosaicPixelSize(Math.max(8, Math.min(42, Math.round(v))));
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="slider-block">
+                  <div className="slider-label-row">
+                    <span>高斯模糊强度</span>
+                    <span className="slider-value">{mosaicBlurRadius} px</span>
+                  </div>
+                  <mdui-slider
+                    min={4}
+                    max={30}
+                    step={1}
+                    value={mosaicBlurRadius}
+                    onInput={(e: React.FormEvent<HTMLElement>) => {
+                      const v = Number((e.currentTarget as HTMLInputElement).value);
+                      if (!Number.isNaN(v)) setMosaicBlurRadius(Math.max(4, Math.min(30, Math.round(v))));
+                    }}
+                  />
+                </div>
+              )}
+
+              {mosaicShape === 'brush' && (
                 <div className="slider-block">
                   <div className="slider-label-row">
                     <span>涂抹画笔粗细</span>
@@ -781,7 +850,8 @@ export const App: React.FC = () => {
                         (l) =>
                           l.kind !== 'mosaic-rect' &&
                           l.kind !== 'mosaic-brush' &&
-                          l.kind !== 'blur-rect'
+                          l.kind !== 'blur-rect' &&
+                          l.kind !== 'blur-brush'
                       )
                     )
                   }
