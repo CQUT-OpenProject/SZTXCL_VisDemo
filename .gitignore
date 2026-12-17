@@ -1,0 +1,24 @@
+# Dependencies & local caches (keep off C: drive)
+node_modules/
+.pnpm-store/
+.cache/
+
+# Build outputs
+dist/
+release/
+src-tauri/target/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/app/src/main/jniLibs/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/keystore.properties
+*.jks
+*.keystore
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.local

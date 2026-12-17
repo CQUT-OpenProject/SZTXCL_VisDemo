@@ -1,0 +1,841 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  Download,
+  Eraser,
+  Grid2x2,
+  ImagePlus,
+  PenTool,
+  Redo2,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
+import { EditorCanvas } from './components/EditorCanvas';
+import {
+  STROKE_COLORS,
+  THEME_SEEDS,
+  type AnnotateTool,
+  type EditorMode,
+  type LayerItem,
+  type MosaicStyle,
+  type PenStyle,
+  type ProcessAlgorithm,
+  type ProcessStats,
+} from './types/editor';
+import {
+  createDemoCanvas,
+  renderLayersToCanvas,
+  runImageProcessing,
+} from './utils/imageAlgorithms';
+import { applyMduiColor, applyMduiTheme, showToast } from './utils/mduiSetup';
+
+const ALGORITHM_LABELS: Record<ProcessAlgorithm, string> = {
+  segment: '主体分割',
+  edge: '边缘检测',
+  detect: '目标识别',
+  match: '特征匹配',
+};
+
+export const App: React.FC = () => {
+  // Source & Processed Image State
+  const [originalCanvas, setOriginalCanvas] = useState<HTMLCanvasElement>(() =>
+    createDemoCanvas()
+  );
+  const [fileName, setFileName] = useState('demo_house.png');
+  const [processedCanvas, setProcessedCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [processStats, setProcessStats] = useState<ProcessStats | null>(null);
+
+  // Editor Mode & Theme State
+  const [mode, setMode] = useState<EditorMode>('process');
+  const [themeSeed, setThemeSeed] = useState(THEME_SEEDS[0]);
+  const [isDark, setIsDark] = useState(false);
+  const [themePopoverOpen, setThemePopoverOpen] = useState(false);
+
+  // Processing Controls
+  const [algorithm, setAlgorithm] = useState<ProcessAlgorithm>('segment');
+  const [threshold, setThreshold] = useState(65);
+  const [maskOpacity, setMaskOpacity] = useState(45);
+  const [transparentBg, setTransparentBg] = useState(false);
+
+  // Mosaic Controls
+  const [mosaicStyle, setMosaicStyle] = useState<MosaicStyle>('box');
+  const [mosaicPixelSize, setMosaicPixelSize] = useState(16);
+  const [mosaicBrushSize, setMosaicBrushSize] = useState(32);
+
+  // Annotation & Pen Controls
+  const [annotateTool, setAnnotateTool] = useState<AnnotateTool>('rect');
+  const [penStyle, setPenStyle] = useState<PenStyle>('ballpoint');
+  const [strokeColor, setStrokeColor] = useState(STROKE_COLORS[0]);
+  const [strokeWidth, setStrokeWidth] = useState(4);
+
+  // Layers + Undo / Redo History
+  const [layers, setLayers] = useState<LayerItem[]>([]);
+  const [redoStack, setRedoStack] = useState<LayerItem[][]>([]);
+  const [undoStack, setUndoStack] = useState<LayerItem[][]>([]);
+
+  // Canvas Display Controls
+  const [zoom, setZoom] = useState(100);
+  const [compareOriginal, setCompareOriginal] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Sync MDUI theme color & dark mode
+  useEffect(() => {
+    applyMduiColor(themeSeed.hex);
+  }, [themeSeed]);
+
+  useEffect(() => {
+    applyMduiTheme(isDark);
+  }, [isDark]);
+
+  // Run image processing live when in process mode or parameters change
+  useEffect(() => {
+    if (mode !== 'process') return;
+    const { canvas, stats } = runImageProcessing(originalCanvas, {
+      algorithm,
+      threshold,
+      maskOpacity,
+      transparentBg,
+      accentHex: themeSeed.hex,
+    });
+    setProcessedCanvas(canvas);
+    setProcessStats(stats);
+  }, [originalCanvas, algorithm, threshold, maskOpacity, transparentBg, themeSeed.hex, mode]);
+
+  const activeBaseCanvas = useMemo(
+    () => processedCanvas ?? originalCanvas,
+    [processedCanvas, originalCanvas]
+  );
+
+  // Desktop keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'r') {
+        setMode('annotate');
+        setAnnotateTool('rect');
+      } else if (key === 'a') {
+        setMode('annotate');
+        setAnnotateTool('arrow');
+      } else if (key === 'p') {
+        setMode('pen');
+        setPenStyle('ballpoint');
+      } else if (key === 'm') {
+        setMode('mosaic');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undoStack, redoStack, layers]);
+
+  const commitLayers = (next: LayerItem[]) => {
+    setUndoStack((prev) => [...prev.slice(-29), layers]);
+    setRedoStack([]);
+    setLayers(next);
+  };
+
+  const handleAddLayer = (layer: LayerItem) => {
+    commitLayers([...layers, layer]);
+  };
+
+  const handleRemoveLayer = (id: string) => {
+    commitLayers(layers.filter((l) => l.id !== id));
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r, layers]);
+    setLayers(prev);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((u) => [...u, layers]);
+    setLayers(next);
+  };
+
+  const handleLoadImageFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        // Cap max dimension at 1600px for smooth real-time Canvas pixel processing on mobile
+        const maxEdge = 1600;
+        const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * scale));
+        c.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        setOriginalCanvas(c);
+        setProcessedCanvas(null);
+        setLayers([]);
+        setUndoStack([]);
+        setRedoStack([]);
+        setFileName(file.name);
+        setZoom(100);
+        showToast(`已导入图片：${file.name}`);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleApplyProcessing = () => {
+    if (!processedCanvas) return;
+    const merged = document.createElement('canvas');
+    merged.width = processedCanvas.width;
+    merged.height = processedCanvas.height;
+    merged.getContext('2d')!.drawImage(processedCanvas, 0, 0);
+    setOriginalCanvas(merged);
+    showToast(`已应用「${ALGORITHM_LABELS[algorithm]}」结果`);
+  };
+
+  const handleResetOriginal = () => {
+    setProcessedCanvas(null);
+    setLayers([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    setTransparentBg(false);
+    setOriginalCanvas(createDemoCanvas());
+    setFileName('demo_house.png');
+    showToast('已重置画布');
+  };
+
+  const handleQuickSmartMosaic = () => {
+    const w = activeBaseCanvas.width;
+    const h = activeBaseCanvas.height;
+    handleAddLayer({
+      id: `smart-mosaic-${Date.now()}`,
+      kind: 'mosaic-rect',
+      label: '一键智能打码',
+      x: Math.round(w * 0.36),
+      y: Math.round(h * 0.44),
+      w: Math.round(w * 0.28),
+      h: Math.round(h * 0.16),
+      pixelSize: Math.max(14, Math.round((mosaicPixelSize * w) / 760)),
+    });
+    showToast('已在焦点区域添加一键快速打码');
+  };
+
+  const handleExportImage = () => {
+    const out = document.createElement('canvas');
+    out.width = activeBaseCanvas.width;
+    out.height = activeBaseCanvas.height;
+    const ctx = out.getContext('2d')!;
+    renderLayersToCanvas(ctx, activeBaseCanvas, layers);
+
+    out.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const base = fileName.replace(/\.[^.]+$/, '');
+      a.href = url;
+      a.download = `${base}-edited.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('已导出 PNG 图片');
+    }, 'image/png');
+  };
+
+  const modeItems: { id: EditorMode; label: string; icon: React.ReactNode }[] = [
+    { id: 'process', label: '图像处理', icon: <Sparkles size={19} /> },
+    { id: 'mosaic', label: '快速打码', icon: <Grid2x2 size={19} /> },
+    { id: 'annotate', label: '快速批注', icon: <ArrowUpRight size={19} /> },
+    { id: 'pen', label: '钢笔', icon: <PenTool size={19} /> },
+  ];
+
+  const statusText = useMemo(() => {
+    if (compareOriginal) return '正在预览原图';
+    if (mode === 'process' && processStats) return processStats.summary;
+    if (mode === 'mosaic') return `快速打码 · 已添加 ${layers.filter((l) => l.kind.includes('mosaic') || l.kind === 'blur-rect').length} 处`;
+    if (mode === 'annotate') return `快速批注 · 拖拽绘制矩形框 / 箭头`;
+    return `简易钢笔 · 平滑手绘曲线`;
+  }, [compareOriginal, mode, processStats, layers]);
+
+  return (
+    <div className="app-shell">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleLoadImageFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Top App Bar */}
+      <header className="top-bar">
+        <div className="top-bar-left">
+          <button
+            className="brand-icon"
+            title="选择本地图片"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <ImagePlus size={19} />
+          </button>
+          <div className="brand-text">
+            <span className="brand-title">图像工坊</span>
+            <span className="brand-subtitle">MDUI 图像编辑器 · {themeSeed.name}</span>
+          </div>
+
+          <mdui-button
+            variant="tonal"
+            className="desktop-only"
+            style={{ height: '34px', fontSize: '12px' }}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            上传 / 替换图片
+          </mdui-button>
+
+          <span className="meta-pill desktop-only">
+            {fileName} · {originalCanvas.width} × {originalCanvas.height}
+          </span>
+        </div>
+
+        <div className="top-bar-right">
+          <div className="icon-pill-group">
+            <button
+              className="icon-btn"
+              title="撤销 (Ctrl+Z)"
+              disabled={undoStack.length === 0}
+              onClick={handleUndo}
+            >
+              <Undo2 size={17} />
+            </button>
+            <button
+              className="icon-btn"
+              title="重做 (Ctrl+Y)"
+              disabled={redoStack.length === 0}
+              onClick={handleRedo}
+            >
+              <Redo2 size={17} />
+            </button>
+          </div>
+
+          {/* Top-Right UI Theme Color Picker Trigger */}
+          <button
+            className="theme-trigger-btn"
+            title="切换 UI 主题色"
+            onClick={() => setThemePopoverOpen((v) => !v)}
+          >
+            <span className="theme-dot" style={{ background: themeSeed.hex }} />
+            <span className="theme-trigger-label">UI 主题色</span>
+          </button>
+
+          <mdui-button
+            variant="filled"
+            style={{ height: '34px', fontSize: '12px' }}
+            onClick={handleExportImage}
+          >
+            <Download size={14} slot="icon" />
+            导出
+          </mdui-button>
+        </div>
+      </header>
+
+      {/* Top-Right UI Theme Color Popover */}
+      {themePopoverOpen && (
+        <>
+          <div
+            className="theme-popover-backdrop"
+            onClick={() => setThemePopoverOpen(false)}
+          />
+          <div className="theme-popover">
+            <div className="theme-popover-header">
+              <span className="theme-popover-title">UI 主题色选择 (MDUI)</span>
+              <span className="theme-badge">{themeSeed.name}</span>
+            </div>
+            <div className="theme-swatches">
+              {THEME_SEEDS.map((seed) => {
+                const active = seed.id === themeSeed.id;
+                return (
+                  <button
+                    key={seed.id}
+                    className={`theme-swatch-btn ${active ? 'active' : ''}`}
+                    style={{ background: seed.hex }}
+                    title={seed.name}
+                    onClick={() => setThemeSeed(seed)}
+                  >
+                    {active && <span className="theme-swatch-inner" />}
+                  </button>
+                );
+              })}
+            </div>
+            <mdui-divider />
+            <div className="theme-dark-row">
+              <span>深色外观 (Dark Mode)</span>
+              <mdui-switch
+                checked={isDark || undefined}
+                onChange={(e: React.FormEvent<HTMLElement>) =>
+                  setIsDark(Boolean((e.currentTarget as HTMLInputElement).checked))
+                }
+              />
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Main Responsive Workspace */}
+      <div className="workspace-body">
+        {/* Desktop Left Navigation Rail */}
+        <aside className="desktop-rail">
+          <div className="rail-items">
+            {modeItems.map((item) => (
+              <button
+                key={item.id}
+                className={`nav-item-btn ${mode === item.id ? 'active' : ''}`}
+                onClick={() => setMode(item.id)}
+              >
+                <span className="nav-pill">{item.icon}</span>
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            className="nav-item-btn"
+            title="重置全部修改"
+            onClick={handleResetOriginal}
+          >
+            <span className="nav-pill">
+              <RotateCcw size={18} />
+            </span>
+            <span>重置</span>
+          </button>
+        </aside>
+
+        {/* Center Canvas Workspace */}
+        <main className="canvas-column">
+          <div className="canvas-status-row">
+            <span className="status-pill">{statusText}</span>
+            <span className="meta-pill">
+              {layers.length > 0 ? `${layers.length} 个标注图层` : `${originalCanvas.width} × ${originalCanvas.height}`}
+            </span>
+          </div>
+
+          <EditorCanvas
+            baseCanvas={activeBaseCanvas}
+            originalCanvas={originalCanvas}
+            layers={layers}
+            mode={mode}
+            mosaicStyle={mosaicStyle}
+            mosaicPixelSize={mosaicPixelSize}
+            mosaicBrushSize={mosaicBrushSize}
+            annotateTool={annotateTool}
+            penStyle={penStyle}
+            strokeColor={strokeColor}
+            strokeWidth={strokeWidth}
+            zoom={zoom}
+            compareOriginal={compareOriginal}
+            onAddLayer={handleAddLayer}
+            onRemoveLayer={handleRemoveLayer}
+            onDropFile={handleLoadImageFile}
+            canvasRef={canvasRef}
+          />
+
+          <div className="canvas-bottom-bar">
+            <div className="floating-pill">
+              <button
+                className="mini-action-btn"
+                onClick={() => setZoom((z) => Math.max(50, z - 25))}
+              >
+                －
+              </button>
+              <span>{zoom}%</span>
+              <button
+                className="mini-action-btn"
+                onClick={() => setZoom((z) => Math.min(200, z + 25))}
+              >
+                ＋
+              </button>
+              <button
+                className="mini-action-btn desktop-only"
+                onClick={() => setZoom(100)}
+              >
+                适应
+              </button>
+            </div>
+
+            <span className="meta-pill desktop-only">
+              快捷键：R 矩形框 · A 箭头 · P 钢笔 · M 打码 · Ctrl+Z 撤销
+            </span>
+
+            <button
+              className="compare-btn"
+              onPointerDown={() => setCompareOriginal(true)}
+              onPointerUp={() => setCompareOriginal(false)}
+              onPointerLeave={() => setCompareOriginal(false)}
+              onPointerCancel={() => setCompareOriginal(false)}
+            >
+              按住对比原图
+            </button>
+          </div>
+        </main>
+
+        {/* Right Inspector Panel (Desktop) / Bottom Tool Panel (Mobile) */}
+        <section className="inspector-panel">
+          {mode === 'process' && (
+            <>
+              <div className="panel-header">
+                <span className="panel-title">图像处理示例</span>
+                <span className="panel-sub">当前：{ALGORITHM_LABELS[algorithm]}</span>
+              </div>
+
+              <div className="chip-row">
+                {(Object.keys(ALGORITHM_LABELS) as ProcessAlgorithm[]).map((alg) => (
+                  <button
+                    key={alg}
+                    className={`tool-chip ${algorithm === alg ? 'active' : ''}`}
+                    onClick={() => setAlgorithm(alg)}
+                  >
+                    {ALGORITHM_LABELS[alg]}
+                  </button>
+                ))}
+              </div>
+
+              <div className="slider-block">
+                <div className="slider-label-row">
+                  <span>{algorithm === 'segment' ? '分割边缘羽化阈值' : '算法灵敏度阈值'}</span>
+                  <span className="slider-value">{threshold}%</span>
+                </div>
+                <mdui-slider
+                  min="10"
+                  max="95"
+                  value={threshold}
+                  onInput={(e: React.FormEvent<HTMLElement>) =>
+                    setThreshold(Number((e.currentTarget as HTMLInputElement).value))
+                  }
+                />
+              </div>
+
+              {(algorithm === 'segment' || algorithm === 'edge') && (
+                <div className="slider-block">
+                  <div className="slider-label-row">
+                    <span>蒙版 / 叠加强度</span>
+                    <span className="slider-value">{maskOpacity}%</span>
+                  </div>
+                  <mdui-slider
+                    min="0"
+                    max="100"
+                    value={maskOpacity}
+                    onInput={(e: React.FormEvent<HTMLElement>) =>
+                      setMaskOpacity(Number((e.currentTarget as HTMLInputElement).value))
+                    }
+                  />
+                </div>
+              )}
+
+              {algorithm === 'segment' && (
+                <div className="switch-row">
+                  <span>导出透明背景 PNG</span>
+                  <mdui-switch
+                    checked={transparentBg || undefined}
+                    onChange={(e: React.FormEvent<HTMLElement>) =>
+                      setTransparentBg(Boolean((e.currentTarget as HTMLInputElement).checked))
+                    }
+                  />
+                </div>
+              )}
+
+              <div className="panel-actions-row">
+                <mdui-button variant="outlined" onClick={() => setProcessedCanvas(null)}>
+                  还原原图
+                </mdui-button>
+                <mdui-button variant="filled" onClick={handleApplyProcessing}>
+                  应用处理结果
+                </mdui-button>
+              </div>
+            </>
+          )}
+
+          {mode === 'mosaic' && (
+            <>
+              <div className="panel-header">
+                <span className="panel-title">快速打码</span>
+                <span className="panel-sub">在画布拖拽打码</span>
+              </div>
+
+              <div className="chip-row">
+                <button
+                  className={`tool-chip ${mosaicStyle === 'box' ? 'active' : ''}`}
+                  onClick={() => setMosaicStyle('box')}
+                >
+                  框选打码
+                </button>
+                <button
+                  className={`tool-chip ${mosaicStyle === 'brush' ? 'active' : ''}`}
+                  onClick={() => setMosaicStyle('brush')}
+                >
+                  涂抹打码
+                </button>
+                <button
+                  className={`tool-chip ${mosaicStyle === 'blur' ? 'active' : ''}`}
+                  onClick={() => setMosaicStyle('blur')}
+                >
+                  高斯模糊
+                </button>
+              </div>
+
+              <div className="slider-block">
+                <div className="slider-label-row">
+                  <span>{mosaicStyle === 'blur' ? '模糊强度' : '马赛克颗粒大小'}</span>
+                  <span className="slider-value">{mosaicPixelSize} px</span>
+                </div>
+                <mdui-slider
+                  min="8"
+                  max="42"
+                  value={mosaicPixelSize}
+                  onInput={(e: React.FormEvent<HTMLElement>) =>
+                    setMosaicPixelSize(Number((e.currentTarget as HTMLInputElement).value))
+                  }
+                />
+              </div>
+
+              {mosaicStyle === 'brush' && (
+                <div className="slider-block">
+                  <div className="slider-label-row">
+                    <span>涂抹画笔粗细</span>
+                    <span className="slider-value">{mosaicBrushSize} px</span>
+                  </div>
+                  <mdui-slider
+                    min="14"
+                    max="72"
+                    value={mosaicBrushSize}
+                    onInput={(e: React.FormEvent<HTMLElement>) =>
+                      setMosaicBrushSize(Number((e.currentTarget as HTMLInputElement).value))
+                    }
+                  />
+                </div>
+              )}
+
+              <div className="panel-actions-row">
+                <mdui-button
+                  variant="outlined"
+                  onClick={() =>
+                    commitLayers(
+                      layers.filter(
+                        (l) => l.kind !== 'mosaic-rect' && l.kind !== 'mosaic-brush' && l.kind !== 'blur-rect'
+                      )
+                    )
+                  }
+                >
+                  清空打码
+                </mdui-button>
+                <mdui-button variant="tonal" onClick={handleQuickSmartMosaic}>
+                  一键智能打码
+                </mdui-button>
+              </div>
+            </>
+          )}
+
+          {mode === 'annotate' && (
+            <>
+              <div className="panel-header">
+                <span className="panel-title">快速批注</span>
+                <span className="panel-sub">框选 · 箭头 · 钢笔</span>
+              </div>
+
+              <div className="chip-row">
+                <button
+                  className={`tool-chip ${annotateTool === 'rect' ? 'active' : ''}`}
+                  onClick={() => setAnnotateTool('rect')}
+                >
+                  <Square size={14} /> 矩形框
+                </button>
+                <button
+                  className={`tool-chip ${annotateTool === 'arrow' ? 'active' : ''}`}
+                  onClick={() => setAnnotateTool('arrow')}
+                >
+                  <ArrowUpRight size={14} /> 箭头
+                </button>
+                <button
+                  className={`tool-chip ${annotateTool === 'pen' ? 'active' : ''}`}
+                  onClick={() => setAnnotateTool('pen')}
+                >
+                  <PenTool size={14} /> 钢笔
+                </button>
+                <button
+                  className={`tool-chip ${annotateTool === 'eraser' ? 'active' : ''}`}
+                  onClick={() => setAnnotateTool('eraser')}
+                >
+                  <Eraser size={14} /> 橡皮擦
+                </button>
+              </div>
+
+              <div className="stroke-colors-row">
+                {STROKE_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    className={`color-dot-btn ${strokeColor === c ? 'active' : ''}`}
+                    style={{ background: c }}
+                    onClick={() => setStrokeColor(c)}
+                  />
+                ))}
+              </div>
+
+              <div className="slider-block">
+                <div className="slider-label-row">
+                  <span>线条粗细</span>
+                  <span className="slider-value">{strokeWidth} px</span>
+                </div>
+                <mdui-slider
+                  min="2"
+                  max="14"
+                  value={strokeWidth}
+                  onInput={(e: React.FormEvent<HTMLElement>) =>
+                    setStrokeWidth(Number((e.currentTarget as HTMLInputElement).value))
+                  }
+                />
+              </div>
+
+              {layers.length > 0 && (
+                <div className="layer-list">
+                  <div className="panel-header">
+                    <span className="panel-title" style={{ fontSize: '12px' }}>
+                      当前图层 ({layers.length})
+                    </span>
+                    <button
+                      className="mini-action-btn"
+                      style={{ color: 'rgb(var(--mdui-color-primary))' }}
+                      onClick={() => commitLayers([])}
+                    >
+                      清空全部
+                    </button>
+                  </div>
+                  {layers.slice(-5).reverse().map((l, idx) => (
+                    <div key={l.id} className="layer-row">
+                      <span>
+                        {l.label} #{layers.length - idx}
+                      </span>
+                      <button
+                        className="layer-delete-btn"
+                        title="删除图层"
+                        onClick={() => handleRemoveLayer(l.id)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {mode === 'pen' && (
+            <>
+              <div className="panel-header">
+                <span className="panel-title">简易钢笔工具</span>
+                <span className="panel-sub">平滑抗锯齿曲线</span>
+              </div>
+
+              <div className="chip-row">
+                <button
+                  className={`tool-chip ${penStyle === 'ballpoint' ? 'active' : ''}`}
+                  onClick={() => setPenStyle('ballpoint')}
+                >
+                  圆珠钢笔
+                </button>
+                <button
+                  className={`tool-chip ${penStyle === 'highlighter' ? 'active' : ''}`}
+                  onClick={() => setPenStyle('highlighter')}
+                >
+                  荧光笔
+                </button>
+                <button
+                  className={`tool-chip ${penStyle === 'dashed' ? 'active' : ''}`}
+                  onClick={() => setPenStyle('dashed')}
+                >
+                  虚线笔
+                </button>
+                <button
+                  className={`tool-chip ${penStyle === 'eraser' ? 'active' : ''}`}
+                  onClick={() => setPenStyle('eraser')}
+                >
+                  <Eraser size={14} /> 橡皮
+                </button>
+              </div>
+
+              <div className="stroke-colors-row">
+                {STROKE_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    className={`color-dot-btn ${strokeColor === c ? 'active' : ''}`}
+                    style={{ background: c }}
+                    onClick={() => setStrokeColor(c)}
+                  />
+                ))}
+              </div>
+
+              <div className="slider-block">
+                <div className="slider-label-row">
+                  <span>笔尖粗细</span>
+                  <span className="slider-value">{strokeWidth} px</span>
+                </div>
+                <mdui-slider
+                  min="2"
+                  max="16"
+                  value={strokeWidth}
+                  onInput={(e: React.FormEvent<HTMLElement>) =>
+                    setStrokeWidth(Number((e.currentTarget as HTMLInputElement).value))
+                  }
+                />
+              </div>
+
+              <div className="panel-actions-row">
+                <mdui-button
+                  variant="outlined"
+                  onClick={() => commitLayers(layers.filter((l) => l.kind !== 'pen'))}
+                >
+                  清除笔迹
+                </mdui-button>
+                <mdui-button variant="filled" onClick={handleExportImage}>
+                  保存 PNG
+                </mdui-button>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav className="mobile-nav">
+        {modeItems.map((item) => (
+          <button
+            key={item.id}
+            className={`nav-item-btn ${mode === item.id ? 'active' : ''}`}
+            onClick={() => setMode(item.id)}
+          >
+            <span className="nav-pill">{item.icon}</span>
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+};

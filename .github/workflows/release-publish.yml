@@ -1,0 +1,199 @@
+name: Publish Windows & Android Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+concurrency:
+  group: release-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  normalize-version:
+    name: Validate release tag
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      valid: ${{ steps.version.outputs.is_valid }}
+      version: ${{ steps.version.outputs.full_without_prefix }}
+    steps:
+      - id: version
+        uses: nowsprinting/check-version-format-action@313abf385e508f201f555bef71d99afe329a80b5 # v5.0.9
+        with:
+          prefix: 'v'
+
+  build-windows:
+    name: Build Windows executable & installer
+    needs: normalize-version
+    if: >-
+      needs.normalize-version.outputs.valid == 'true' &&
+      github.ref_name == format('v{0}', needs.normalize-version.outputs.version)
+    runs-on: windows-latest
+    env:
+      RELEASE_VERSION: ${{ needs.normalize-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows executable and NSIS installer
+        shell: pwsh
+        run: |
+          $config = Join-Path $env:RUNNER_TEMP 'tauri-release.json'
+          @{ version = $env:RELEASE_VERSION } | ConvertTo-Json -Compress | Set-Content -LiteralPath $config -Encoding utf8
+          pnpm tauri build --config $config
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Windows release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release/portable -Force | Out-Null
+          Copy-Item src-tauri/target/release/image-workshop.exe release/portable/ImageWorkshop.exe
+          Compress-Archive -LiteralPath release/portable/ImageWorkshop.exe -DestinationPath "release/ImageWorkshop-$env:RELEASE_VERSION-windows-x64-portable.zip" -Force
+
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
+          Copy-Item $installers[0].FullName "release/ImageWorkshop-$env:RELEASE_VERSION-windows-x64-setup.exe"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-assets
+          path: |
+            release/ImageWorkshop-${{ env.RELEASE_VERSION }}-windows-x64-setup.exe
+            release/ImageWorkshop-${{ env.RELEASE_VERSION }}-windows-x64-portable.zip
+
+  build-android:
+    name: Build signed Android APK
+    needs: normalize-version
+    if: >-
+      needs.normalize-version.outputs.valid == 'true' &&
+      github.ref_name == format('v{0}', needs.normalize-version.outputs.version)
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.normalize-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 36 & NDK 27.1.12297006
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> $GITHUB_ENV
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Configure Android Release Keystore from Secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Missing required Android signing secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > src-tauri/gen/android/release.keystore
+          cat <<EOF > src-tauri/gen/android/keystore.properties
+          storeFile=release.keystore
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+
+      - name: Build Android APK
+        run: |
+          CONFIG_FILE="$RUNNER_TEMP/tauri-release.json"
+          printf '{"version":"%s"}' "$RELEASE_VERSION" > "$CONFIG_FILE"
+          pnpm tauri android build --apk --config "$CONFIG_FILE"
+
+      - name: Package Android APK
+        run: |
+          mkdir -p release
+          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -type f | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "No APK found after build"
+            exit 1
+          fi
+          cp "$APK_PATH" "release/ImageWorkshop-${RELEASE_VERSION}-android-universal.apk"
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-assets
+          path: release/ImageWorkshop-${{ env.RELEASE_VERSION }}-android-universal.apk
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [normalize-version, build-windows, build-android]
+    if: >-
+      needs.normalize-version.outputs.valid == 'true' &&
+      github.ref_name == format('v{0}', needs.normalize-version.outputs.version)
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.normalize-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Prepare release notes
+        id: release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/release/prepare-release.ps1
+
+      - name: Publish GitHub release assets
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          name: ${{ steps.release.outputs.name }}
+          body_path: ${{ steps.release.outputs.body_path }}
+          fail_on_unmatched_files: true
+          files: |
+            release/ImageWorkshop-${{ env.RELEASE_VERSION }}-windows-x64-setup.exe
+            release/ImageWorkshop-${{ env.RELEASE_VERSION }}-windows-x64-portable.zip
+            release/ImageWorkshop-${{ env.RELEASE_VERSION }}-android-universal.apk
