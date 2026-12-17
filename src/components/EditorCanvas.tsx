@@ -51,6 +51,27 @@ interface EditorCanvasProps {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
 }
 
+type CropHandle = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e' | 'move';
+
+const CROP_ASPECT_RATIOS: Record<Exclude<CropAspect, 'free'>, number> = {
+  '1:1': 1,
+  '4:3': 4 / 3,
+  '16:9': 16 / 9,
+  '3:4': 3 / 4,
+};
+
+const HANDLE_CURSORS: Record<CropHandle, string> = {
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  n: 'ns-resize',
+  s: 'ns-resize',
+  w: 'ew-resize',
+  e: 'ew-resize',
+  move: 'move',
+};
+
 export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   baseCanvas,
   originalCanvas,
@@ -81,9 +102,12 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [hoverCursor, setHoverCursor] = useState<string | null>(null);
   const startPtRef = useRef<Point | null>(null);
   const currentPtRef = useRef<Point | null>(null);
   const pointsRef = useRef<Point[]>([]);
+  const cropHandleRef = useRef<CropHandle | null>(null);
+  const cropStartRectRef = useRef<CropRect | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const pendingDraftRef = useRef<LayerItem | null>(null);
@@ -194,37 +218,131 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     });
   };
 
-  const computeAspectCropRect = (start: Point, curr: Point): CropRect => {
+  const hitTestCropHandle = (pt: Point, rect: CropRect): CropHandle | null => {
+    const canvas = canvasRef.current;
+    const displayScale = canvas
+      ? canvas.width / Math.max(1, canvas.getBoundingClientRect().width)
+      : 1;
+    // Generous 24px screen-space hit radius for both mouse and touch
+    const tol = Math.max(18, 24 * displayScale);
+    const { x, y, w, h } = rect;
+    const x2 = x + w;
+    const y2 = y + h;
+
+    // 1. Check 4 corners first (highest priority)
+    if (Math.hypot(pt.x - x, pt.y - y) <= tol) return 'nw';
+    if (Math.hypot(pt.x - x2, pt.y - y) <= tol) return 'ne';
+    if (Math.hypot(pt.x - x, pt.y - y2) <= tol) return 'sw';
+    if (Math.hypot(pt.x - x2, pt.y - y2) <= tol) return 'se';
+
+    // 2. Check 4 edges
+    if (Math.abs(pt.y - y) <= tol && pt.x >= x - tol && pt.x <= x2 + tol) return 'n';
+    if (Math.abs(pt.y - y2) <= tol && pt.x >= x - tol && pt.x <= x2 + tol) return 's';
+    if (Math.abs(pt.x - x) <= tol && pt.y >= y - tol && pt.y <= y2 + tol) return 'w';
+    if (Math.abs(pt.x - x2) <= tol && pt.y >= y - tol && pt.y <= y2 + tol) return 'e';
+
+    // 3. Check inside crop rect for panning
+    if (pt.x > x && pt.x < x2 && pt.y > y && pt.y < y2) return 'move';
+
+    // 4. Outside dimmed mask -> ignore
+    return null;
+  };
+
+  const applyCropHandleDrag = (
+    handle: CropHandle,
+    origin: CropRect,
+    dx: number,
+    dy: number
+  ): CropRect => {
     const cw = baseCanvas.width;
     const ch = baseCanvas.height;
-    const clampedX = Math.max(0, Math.min(cw, curr.x));
-    const clampedY = Math.max(0, Math.min(ch, curr.y));
-    let dx = clampedX - start.x;
-    let dy = clampedY - start.y;
+    const minSize = Math.max(24, Math.round(Math.min(cw, ch) * 0.06));
 
-    const ratios: Record<Exclude<CropAspect, 'free'>, number> = {
-      '1:1': 1,
-      '4:3': 4 / 3,
-      '16:9': 16 / 9,
-      '3:4': 3 / 4,
-    };
+    if (handle === 'move') {
+      const nx = Math.max(0, Math.min(cw - origin.w, origin.x + dx));
+      const ny = Math.max(0, Math.min(ch - origin.h, origin.y + dy));
+      return { x: nx, y: ny, w: origin.w, h: origin.h };
+    }
+
+    let left = origin.x;
+    let top = origin.y;
+    let right = origin.x + origin.w;
+    let bottom = origin.y + origin.h;
+
+    if (handle.includes('w')) left = Math.max(0, Math.min(right - minSize, origin.x + dx));
+    if (handle.includes('e')) right = Math.min(cw, Math.max(left + minSize, origin.x + origin.w + dx));
+    if (handle.includes('n')) top = Math.max(0, Math.min(bottom - minSize, origin.y + dy));
+    if (handle.includes('s')) bottom = Math.min(ch, Math.max(top + minSize, origin.y + origin.h + dy));
 
     if (cropAspect !== 'free') {
-      const ratio = ratios[cropAspect];
-      const absW = Math.abs(dx);
-      const absH = Math.abs(dy);
-      if (absW / Math.max(1, absH) > ratio) {
-        dy = Math.sign(dy || 1) * (absW / ratio);
+      const ratio = CROP_ASPECT_RATIOS[cropAspect];
+      let w = right - left;
+      let h = bottom - top;
+
+      if (handle === 'n' || handle === 's') {
+        w = h * ratio;
+        const cx = origin.x + origin.w / 2;
+        left = cx - w / 2;
+        right = cx + w / 2;
+        if (left < 0) {
+          left = 0;
+          right = Math.min(cw, w);
+        }
+        if (right > cw) {
+          right = cw;
+          left = Math.max(0, cw - w);
+        }
+        w = right - left;
+        h = w / ratio;
+        if (handle === 'n') top = bottom - h;
+        else bottom = top + h;
+      } else if (handle === 'w' || handle === 'e') {
+        h = w / ratio;
+        const cy = origin.y + origin.h / 2;
+        top = cy - h / 2;
+        bottom = cy + h / 2;
+        if (top < 0) {
+          top = 0;
+          bottom = Math.min(ch, h);
+        }
+        if (bottom > ch) {
+          bottom = ch;
+          top = Math.max(0, ch - h);
+        }
+        h = bottom - top;
+        w = h * ratio;
+        if (handle === 'w') left = right - w;
+        else right = left + w;
       } else {
-        dx = Math.sign(dx || 1) * (absH * ratio);
+        // Corner handle with locked aspect ratio
+        const targetH = w / ratio;
+        if (targetH <= h) {
+          h = targetH;
+        } else {
+          w = h * ratio;
+        }
+        if (handle === 'nw') {
+          left = right - w;
+          top = bottom - h;
+        } else if (handle === 'ne') {
+          right = left + w;
+          top = bottom - h;
+        } else if (handle === 'sw') {
+          left = right - w;
+          bottom = top + h;
+        } else if (handle === 'se') {
+          right = left + w;
+          bottom = top + h;
+        }
       }
     }
 
-    const x1 = Math.max(0, Math.min(cw, Math.min(start.x, start.x + dx)));
-    const y1 = Math.max(0, Math.min(ch, Math.min(start.y, start.y + dy)));
-    const x2 = Math.max(0, Math.min(cw, Math.max(start.x, start.x + dx)));
-    const y2 = Math.max(0, Math.min(ch, Math.max(start.y, start.y + dy)));
-    return { x: x1, y: y1, w: Math.max(1, x2 - x1), h: Math.max(1, y2 - y1) };
+    return {
+      x: Math.max(0, left),
+      y: Math.max(0, top),
+      w: Math.max(minSize, Math.min(cw - Math.max(0, left), right - left)),
+      h: Math.max(minSize, Math.min(ch - Math.max(0, top), bottom - top)),
+    };
   };
 
   const toCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
@@ -350,7 +468,6 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (mode === 'process' || compareOriginal) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
     const pt = toCanvasPoint(e);
 
     if (isEraserActive) {
@@ -383,13 +500,19 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     }
 
     if (mode === 'transform') {
+      if (!cropRect) return;
+      const handle = hitTestCropHandle(pt, cropRect);
+      if (!handle) return; // Ignore clicks outside crop box
+      e.currentTarget.setPointerCapture(e.pointerId);
       setIsDragging(true);
       startPtRef.current = pt;
       currentPtRef.current = pt;
-      onChangeCropRect({ x: pt.x, y: pt.y, w: 1, h: 1 });
+      cropHandleRef.current = handle;
+      cropStartRectRef.current = { ...cropRect };
       return;
     }
 
+    e.currentTarget.setPointerCapture(e.pointerId);
     setIsDragging(true);
     startPtRef.current = pt;
     currentPtRef.current = pt;
@@ -399,11 +522,24 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDragging || !startPtRef.current) return;
     const pt = toCanvasPoint(e);
+
+    if (!isDragging) {
+      if (mode === 'transform' && cropRect) {
+        const h = hitTestCropHandle(pt, cropRect);
+        setHoverCursor(h ? HANDLE_CURSORS[h] : 'default');
+      } else if (hoverCursor !== null) {
+        setHoverCursor(null);
+      }
+      return;
+    }
+
+    if (!startPtRef.current) return;
     currentPtRef.current = pt;
-    if (mode === 'transform') {
-      onChangeCropRect(computeAspectCropRect(startPtRef.current, pt));
+    if (mode === 'transform' && cropHandleRef.current && cropStartRectRef.current) {
+      const dx = pt.x - startPtRef.current.x;
+      const dy = pt.y - startPtRef.current.y;
+      onChangeCropRect(applyCropHandleDrag(cropHandleRef.current, cropStartRectRef.current, dx, dy));
       return;
     }
     const last = pointsRef.current[pointsRef.current.length - 1];
@@ -421,15 +557,11 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     }
     if (!isDragging || !startPtRef.current || !currentPtRef.current) return;
     if (mode === 'transform') {
-      const rect = computeAspectCropRect(startPtRef.current, currentPtRef.current);
       setIsDragging(false);
       startPtRef.current = null;
       currentPtRef.current = null;
-      if (rect.w < 12 || rect.h < 12) {
-        onChangeCropRect(null);
-      } else {
-        onChangeCropRect(rect);
-      }
+      cropHandleRef.current = null;
+      cropStartRectRef.current = null;
       return;
     }
     const draft = buildDraftLayer(startPtRef.current, currentPtRef.current, pointsRef.current);
@@ -484,10 +616,14 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         <canvas
           ref={canvasRef}
           className={`editor-canvas ${cursorClass}`}
+          style={mode === 'transform' && hoverCursor ? { cursor: hoverCursor } : undefined}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onPointerLeave={() => {
+            if (!isDragging) setHoverCursor(null);
+          }}
         />
       </div>
     </div>

@@ -145,14 +145,24 @@ export const App: React.FC = () => {
     [mode, processedCanvas, originalCanvas]
   );
 
-  // Switch mode: clear any unapplied algorithm preview so other tabs always show the clean image
+  const makeFullCropRect = (c: HTMLCanvasElement): CropRect => ({
+    x: 0,
+    y: 0,
+    w: c.width,
+    h: c.height,
+  });
+
+  // Switch mode: clear any unapplied algorithm preview; auto-init full-image crop box in transform mode
   const handleSwitchMode = (nextMode: EditorMode) => {
     if (nextMode !== 'process') {
       setAlgorithm(null);
       setProcessedCanvas(null);
       setProcessStats(null);
     }
-    if (nextMode !== 'transform') {
+    if (nextMode === 'transform' && originalCanvas) {
+      setCropAspect('free');
+      setCropRect(makeFullCropRect(originalCanvas));
+    } else if (nextMode !== 'transform') {
       setCropRect(null);
     }
     setMode(nextMode);
@@ -248,7 +258,8 @@ export const App: React.FC = () => {
         setAlgorithm(null);
         setProcessedCanvas(null);
         setProcessStats(null);
-        setCropRect(null);
+        setCropAspect('free');
+        setCropRect(mode === 'transform' ? makeFullCropRect(c) : null);
         setLayers([]);
         setUndoStack([]);
         setRedoStack([]);
@@ -288,6 +299,8 @@ export const App: React.FC = () => {
     setProcessedCanvas(null);
     setProcessStats(null);
     setTransparentBg(false);
+    setCropAspect('free');
+    if (mode === 'transform') setCropRect(makeFullCropRect(restored));
     showToast('已还原为原始图片');
   };
 
@@ -305,6 +318,8 @@ export const App: React.FC = () => {
     setUndoStack([]);
     setRedoStack([]);
     setTransparentBg(false);
+    setCropAspect('free');
+    if (mode === 'transform') setCropRect(makeFullCropRect(restored));
     showToast('已重置全部编辑');
   };
 
@@ -330,7 +345,8 @@ export const App: React.FC = () => {
     setLayers([]);
     setUndoStack([]);
     setRedoStack([]);
-    setCropRect(null);
+    setCropAspect('free');
+    setCropRect(makeFullCropRect(rotated));
     showToast(clockwise ? '已顺时针旋转 90°' : '已逆时针旋转 90°');
   };
 
@@ -345,7 +361,8 @@ export const App: React.FC = () => {
     setLayers([]);
     setUndoStack([]);
     setRedoStack([]);
-    setCropRect(null);
+    setCropAspect('free');
+    setCropRect(makeFullCropRect(flipped));
     showToast(horizontal ? '已水平镜像翻转' : '已垂直镜像翻转');
   };
 
@@ -353,12 +370,7 @@ export const App: React.FC = () => {
     setCropAspect(aspect);
     if (!originalCanvas) return;
     if (aspect === 'free') {
-      setCropRect({
-        x: Math.round(originalCanvas.width * 0.1),
-        y: Math.round(originalCanvas.height * 0.1),
-        w: Math.round(originalCanvas.width * 0.8),
-        h: Math.round(originalCanvas.height * 0.8),
-      });
+      setCropRect(makeFullCropRect(originalCanvas));
       return;
     }
     const ratios: Record<Exclude<CropAspect, 'free'>, number> = {
@@ -370,10 +382,10 @@ export const App: React.FC = () => {
     const r = ratios[aspect];
     const cw = originalCanvas.width;
     const ch = originalCanvas.height;
-    let w = cw * 0.82;
+    let w = cw;
     let h = w / r;
-    if (h > ch * 0.82) {
-      h = ch * 0.82;
+    if (h > ch) {
+      h = ch;
       w = h * r;
     }
     setCropRect({
@@ -386,7 +398,7 @@ export const App: React.FC = () => {
 
   const handleApplyCrop = () => {
     if (!cropRect || cropRect.w < 10 || cropRect.h < 10) {
-      showToast('请先在画布上框选裁剪区域');
+      showToast('请先调整裁剪区域');
       return;
     }
     const baked = bakeCurrentCanvas();
@@ -396,7 +408,8 @@ export const App: React.FC = () => {
     setLayers([]);
     setUndoStack([]);
     setRedoStack([]);
-    setCropRect(null);
+    setCropAspect('free');
+    setCropRect(makeFullCropRect(cropped));
     showToast(`裁剪完成：${cropped.width} × ${cropped.height}`);
   };
 
@@ -884,7 +897,7 @@ export const App: React.FC = () => {
               <div className="panel-header">
                 <span className="panel-title">裁剪与旋转翻转</span>
                 <span className="panel-sub">
-                  {cropRect ? `${Math.round(cropRect.w)} × ${Math.round(cropRect.h)}` : '拖拽画布框选裁剪'}
+                  {cropRect ? `${Math.round(cropRect.w)} × ${Math.round(cropRect.h)}` : '拖动四边与四角裁剪'}
                 </span>
               </div>
 
@@ -948,10 +961,14 @@ export const App: React.FC = () => {
               <div className="panel-actions-row">
                 <mdui-button
                   variant="outlined"
-                  disabled={!cropRect || undefined}
-                  onClick={() => setCropRect(null)}
+                  disabled={!originalCanvas || undefined}
+                  onClick={() => {
+                    if (!originalCanvas) return;
+                    setCropAspect('free');
+                    setCropRect(makeFullCropRect(originalCanvas));
+                  }}
                 >
-                  取消选区
+                  重置选区
                 </mdui-button>
                 <mdui-button
                   variant="filled"

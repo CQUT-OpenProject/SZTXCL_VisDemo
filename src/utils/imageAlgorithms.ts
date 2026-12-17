@@ -1018,28 +1018,67 @@ export function drawCropOverlay(
   ctx.stroke();
 
   // Crop border
-  const bw = Math.max(2.5, cw / 340);
-  ctx.strokeStyle = '#FFFFFF';
+  const bw = Math.max(2, cw / 380);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
   ctx.lineWidth = bw;
   ctx.strokeRect(x, y, w, h);
 
-  // Corner handles
-  const r = Math.max(6, cw / 150);
-  const corners: [number, number][] = [
-    [x, y],
-    [x + w, y],
-    [x, y + h],
-    [x + w, y + h],
-  ];
-  for (const [cx, cy] of corners) {
-    ctx.fillStyle = accentHex;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
+  // 4 Corner L-brackets + 4 Edge midpoint pill grips
+  const arm = Math.min(Math.max(18, cw / 44), w * 0.28, h * 0.28);
+  const thick = Math.max(4, cw / 180);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = thick;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Top-left corner
+  ctx.beginPath();
+  ctx.moveTo(x, y + arm);
+  ctx.lineTo(x, y);
+  ctx.lineTo(x + arm, y);
+  // Top-right corner
+  ctx.moveTo(x + w - arm, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + arm);
+  // Bottom-left corner
+  ctx.moveTo(x, y + h - arm);
+  ctx.lineTo(x, y + h);
+  ctx.lineTo(x + arm, y + h);
+  // Bottom-right corner
+  ctx.moveTo(x + w - arm, y + h);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x + w, y + h - arm);
+  ctx.stroke();
+
+  // 4 Edge midpoint handles
+  const edgeLen = Math.min(Math.max(22, cw / 36), w * 0.24, h * 0.24);
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = thick + 2;
+  ctx.beginPath();
+  // Top & Bottom edge bars
+  ctx.moveTo(x + w / 2 - edgeLen / 2, y);
+  ctx.lineTo(x + w / 2 + edgeLen / 2, y);
+  ctx.moveTo(x + w / 2 - edgeLen / 2, y + h);
+  ctx.lineTo(x + w / 2 + edgeLen / 2, y + h);
+  // Left & Right edge bars
+  ctx.moveTo(x, y + h / 2 - edgeLen / 2);
+  ctx.lineTo(x, y + h / 2 + edgeLen / 2);
+  ctx.moveTo(x + w, y + h / 2 - edgeLen / 2);
+  ctx.lineTo(x + w, y + h / 2 + edgeLen / 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(2.5, thick * 0.65);
+  ctx.beginPath();
+  ctx.moveTo(x + w / 2 - edgeLen / 2, y);
+  ctx.lineTo(x + w / 2 + edgeLen / 2, y);
+  ctx.moveTo(x + w / 2 - edgeLen / 2, y + h);
+  ctx.lineTo(x + w / 2 + edgeLen / 2, y + h);
+  ctx.moveTo(x, y + h / 2 - edgeLen / 2);
+  ctx.lineTo(x, y + h / 2 + edgeLen / 2);
+  ctx.moveTo(x + w, y + h / 2 - edgeLen / 2);
+  ctx.lineTo(x + w, y + h / 2 + edgeLen / 2);
+  ctx.stroke();
 
   // Size badge
   const label = `${Math.round(w)} × ${Math.round(h)}`;
@@ -1047,8 +1086,8 @@ export function drawCropOverlay(
   ctx.font = `bold ${fontSize}px "Microsoft YaHei", sans-serif`;
   const tw = ctx.measureText(label).width + 16;
   const th = fontSize + 10;
-  const bx = Math.min(cw - tw - 4, Math.max(4, x));
-  const by = y - th - 6 > 4 ? y - th - 6 : y + 6;
+  const bx = Math.min(cw - tw - 6, Math.max(6, x + 8));
+  const by = y + 8;
   ctx.fillStyle = accentHex;
   roundRect(ctx, bx, by, tw, th, 6);
   ctx.fill();
