@@ -644,12 +644,14 @@ export const App: React.FC = () => {
                       <span className="slider-value">{threshold}%</span>
                     </div>
                     <mdui-slider
-                      min="10"
-                      max="95"
+                      min={10}
+                      max={95}
+                      step={1}
                       value={threshold}
-                      onInput={(e: React.FormEvent<HTMLElement>) =>
-                        setThreshold(Number((e.currentTarget as HTMLInputElement).value))
-                      }
+                      onInput={(e: React.FormEvent<HTMLElement>) => {
+                        const v = Number((e.currentTarget as HTMLInputElement).value);
+                        if (!Number.isNaN(v)) setThreshold(Math.max(10, Math.min(95, Math.round(v))));
+                      }}
                     />
                   </div>
 
@@ -660,12 +662,14 @@ export const App: React.FC = () => {
                         <span className="slider-value">{maskOpacity}%</span>
                       </div>
                       <mdui-slider
-                        min="0"
-                        max="100"
+                        min={0}
+                        max={100}
+                        step={1}
                         value={maskOpacity}
-                        onInput={(e: React.FormEvent<HTMLElement>) =>
-                          setMaskOpacity(Number((e.currentTarget as HTMLInputElement).value))
-                        }
+                        onInput={(e: React.FormEvent<HTMLElement>) => {
+                          const v = Number((e.currentTarget as HTMLInputElement).value);
+                          if (!Number.isNaN(v)) setMaskOpacity(Math.max(0, Math.min(100, Math.round(v))));
+                        }}
                       />
                     </div>
                   )}
@@ -737,12 +741,14 @@ export const App: React.FC = () => {
                   <span className="slider-value">{mosaicPixelSize} px</span>
                 </div>
                 <mdui-slider
-                  min="8"
-                  max="42"
+                  min={8}
+                  max={42}
+                  step={1}
                   value={mosaicPixelSize}
-                  onInput={(e: React.FormEvent<HTMLElement>) =>
-                    setMosaicPixelSize(Number((e.currentTarget as HTMLInputElement).value))
-                  }
+                  onInput={(e: React.FormEvent<HTMLElement>) => {
+                    const v = Number((e.currentTarget as HTMLInputElement).value);
+                    if (!Number.isNaN(v)) setMosaicPixelSize(Math.max(8, Math.min(42, Math.round(v))));
+                  }}
                 />
               </div>
 
@@ -753,12 +759,14 @@ export const App: React.FC = () => {
                     <span className="slider-value">{mosaicBrushSize} px</span>
                   </div>
                   <mdui-slider
-                    min="14"
-                    max="72"
+                    min={14}
+                    max={72}
+                    step={1}
                     value={mosaicBrushSize}
-                    onInput={(e: React.FormEvent<HTMLElement>) =>
-                      setMosaicBrushSize(Number((e.currentTarget as HTMLInputElement).value))
-                    }
+                    onInput={(e: React.FormEvent<HTMLElement>) => {
+                      const v = Number((e.currentTarget as HTMLInputElement).value);
+                      if (!Number.isNaN(v)) setMosaicBrushSize(Math.max(14, Math.min(72, Math.round(v))));
+                    }}
                   />
                 </div>
               )}
@@ -842,12 +850,14 @@ export const App: React.FC = () => {
                   <span className="slider-value">{strokeWidth} px</span>
                 </div>
                 <mdui-slider
-                  min="2"
-                  max="14"
+                  min={2}
+                  max={14}
+                  step={1}
                   value={strokeWidth}
-                  onInput={(e: React.FormEvent<HTMLElement>) =>
-                    setStrokeWidth(Number((e.currentTarget as HTMLInputElement).value))
-                  }
+                  onInput={(e: React.FormEvent<HTMLElement>) => {
+                    const v = Number((e.currentTarget as HTMLInputElement).value);
+                    if (!Number.isNaN(v)) setStrokeWidth(Math.max(2, Math.min(14, Math.round(v))));
+                  }}
                 />
               </div>
 
@@ -938,12 +948,14 @@ export const App: React.FC = () => {
                   <span className="slider-value">{strokeWidth} px</span>
                 </div>
                 <mdui-slider
-                  min="2"
-                  max="16"
+                  min={2}
+                  max={16}
+                  step={1}
                   value={strokeWidth}
-                  onInput={(e: React.FormEvent<HTMLElement>) =>
-                    setStrokeWidth(Number((e.currentTarget as HTMLInputElement).value))
-                  }
+                  onInput={(e: React.FormEvent<HTMLElement>) => {
+                    const v = Number((e.currentTarget as HTMLInputElement).value);
+                    if (!Number.isNaN(v)) setStrokeWidth(Math.max(2, Math.min(16, Math.round(v))));
+                  }}
                 />
               </div>
 
