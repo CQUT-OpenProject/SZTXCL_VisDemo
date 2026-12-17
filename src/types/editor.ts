@@ -1,4 +1,13 @@
-export type EditorMode = 'process' | 'mosaic' | 'annotate' | 'pen';
+export type EditorMode = 'process' | 'transform' | 'mosaic' | 'annotate' | 'pen';
+
+export type CropAspect = 'free' | '1:1' | '4:3' | '16:9' | '3:4';
+
+export interface CropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 export type ProcessAlgorithm = 'segment' | 'edge' | 'detect' | 'match';
 

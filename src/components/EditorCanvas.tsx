@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type {
   AnnotateTool,
+  CropAspect,
+  CropRect,
   EditorMode,
   LayerItem,
   MosaicEffect,
@@ -14,6 +16,7 @@ import {
   applyPixelMosaicBrush,
   applyPixelMosaicRect,
   drawArrow,
+  drawCropOverlay,
   drawPenStroke,
   hitTestLayer,
   renderLayersToCanvas,
@@ -24,6 +27,10 @@ interface EditorCanvasProps {
   originalCanvas: HTMLCanvasElement;
   layers: LayerItem[];
   mode: EditorMode;
+  cropRect: CropRect | null;
+  cropAspect: CropAspect;
+  accentHex: string;
+  onChangeCropRect: (rect: CropRect | null) => void;
   mosaicShape: MosaicShape;
   mosaicEffect: MosaicEffect;
   mosaicPixelSize: number;
@@ -49,6 +56,10 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   originalCanvas,
   layers,
   mode,
+  cropRect,
+  cropAspect,
+  accentHex,
+  onChangeCropRect,
   mosaicShape,
   mosaicEffect,
   mosaicPixelSize,
@@ -93,6 +104,10 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
     renderLayersToCanvas(ctx, baseCanvas, layers);
 
+    if (mode === 'transform' && cropRect) {
+      drawCropOverlay(ctx, cropRect, accentHex);
+    }
+
     if (draft) {
       if (draft.kind === 'mosaic-rect') {
         applyPixelMosaicRect(ctx, draft.x, draft.y, draft.w, draft.h, draft.pixelSize);
@@ -130,7 +145,40 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
   useEffect(() => {
     redraw(null);
-  }, [baseCanvas, originalCanvas, layers, compareOriginal]);
+  }, [baseCanvas, originalCanvas, layers, compareOriginal, mode, cropRect, accentHex]);
+
+  const computeAspectCropRect = (start: Point, curr: Point): CropRect => {
+    const cw = baseCanvas.width;
+    const ch = baseCanvas.height;
+    const clampedX = Math.max(0, Math.min(cw, curr.x));
+    const clampedY = Math.max(0, Math.min(ch, curr.y));
+    let dx = clampedX - start.x;
+    let dy = clampedY - start.y;
+
+    const ratios: Record<Exclude<CropAspect, 'free'>, number> = {
+      '1:1': 1,
+      '4:3': 4 / 3,
+      '16:9': 16 / 9,
+      '3:4': 3 / 4,
+    };
+
+    if (cropAspect !== 'free') {
+      const ratio = ratios[cropAspect];
+      const absW = Math.abs(dx);
+      const absH = Math.abs(dy);
+      if (absW / Math.max(1, absH) > ratio) {
+        dy = Math.sign(dy || 1) * (absW / ratio);
+      } else {
+        dx = Math.sign(dx || 1) * (absH * ratio);
+      }
+    }
+
+    const x1 = Math.max(0, Math.min(cw, Math.min(start.x, start.x + dx)));
+    const y1 = Math.max(0, Math.min(ch, Math.min(start.y, start.y + dy)));
+    const x2 = Math.max(0, Math.min(cw, Math.max(start.x, start.x + dx)));
+    const y2 = Math.max(0, Math.min(ch, Math.max(start.y, start.y + dy)));
+    return { x: x1, y: y1, w: Math.max(1, x2 - x1), h: Math.max(1, y2 - y1) };
+  };
 
   const toCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
     const canvas = canvasRef.current!;
@@ -287,6 +335,14 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       return;
     }
 
+    if (mode === 'transform') {
+      setIsDragging(true);
+      startPtRef.current = pt;
+      currentPtRef.current = pt;
+      onChangeCropRect({ x: pt.x, y: pt.y, w: 1, h: 1 });
+      return;
+    }
+
     setIsDragging(true);
     startPtRef.current = pt;
     currentPtRef.current = pt;
@@ -299,6 +355,10 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     if (!isDragging || !startPtRef.current) return;
     const pt = toCanvasPoint(e);
     currentPtRef.current = pt;
+    if (mode === 'transform') {
+      onChangeCropRect(computeAspectCropRect(startPtRef.current, pt));
+      return;
+    }
     pointsRef.current.push(pt);
     const draft = buildDraftLayer(startPtRef.current, pt, pointsRef.current);
     redraw(draft);
@@ -306,6 +366,18 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
   const handlePointerUp = () => {
     if (!isDragging || !startPtRef.current || !currentPtRef.current) return;
+    if (mode === 'transform') {
+      const rect = computeAspectCropRect(startPtRef.current, currentPtRef.current);
+      setIsDragging(false);
+      startPtRef.current = null;
+      currentPtRef.current = null;
+      if (rect.w < 12 || rect.h < 12) {
+        onChangeCropRect(null);
+      } else {
+        onChangeCropRect(rect);
+      }
+      return;
+    }
     const draft = buildDraftLayer(startPtRef.current, currentPtRef.current, pointsRef.current);
     setIsDragging(false);
     startPtRef.current = null;

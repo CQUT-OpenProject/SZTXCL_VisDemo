@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Crop,
   Download,
   Eraser,
+  FlipHorizontal2,
+  FlipVertical2,
   Grid2x2,
   ImagePlus,
   PenTool,
   Redo2,
   RotateCcw,
+  RotateCw,
   Sparkles,
   Square,
   Trash2,
@@ -19,6 +23,8 @@ import {
   STROKE_COLORS,
   THEME_SEEDS,
   type AnnotateTool,
+  type CropAspect,
+  type CropRect,
   type EditorMode,
   type LayerItem,
   type MosaicEffect,
@@ -28,7 +34,10 @@ import {
   type ProcessStats,
 } from './types/editor';
 import {
+  cropCanvas,
+  flipCanvas,
   renderLayersToCanvas,
+  rotateCanvas90,
   runImageProcessing,
 } from './utils/imageAlgorithms';
 import { applyMduiColor, applyMduiTheme, showToast } from './utils/mduiSetup';
@@ -60,6 +69,10 @@ export const App: React.FC = () => {
   const [threshold, setThreshold] = useState(65);
   const [maskOpacity, setMaskOpacity] = useState(45);
   const [transparentBg, setTransparentBg] = useState(false);
+
+  // Transform (Crop / Rotate / Flip) Controls
+  const [cropRect, setCropRect] = useState<CropRect | null>(null);
+  const [cropAspect, setCropAspect] = useState<CropAspect>('free');
 
   // Mosaic Controls (1+1: shape + effect)
   const [mosaicShape, setMosaicShape] = useState<MosaicShape>('rect');
@@ -127,6 +140,9 @@ export const App: React.FC = () => {
       setAlgorithm(null);
       setProcessedCanvas(null);
       setProcessStats(null);
+    }
+    if (nextMode !== 'transform') {
+      setCropRect(null);
     }
     setMode(nextMode);
   };
@@ -221,6 +237,7 @@ export const App: React.FC = () => {
         setAlgorithm(null);
         setProcessedCanvas(null);
         setProcessStats(null);
+        setCropRect(null);
         setLayers([]);
         setUndoStack([]);
         setRedoStack([]);
@@ -278,6 +295,98 @@ export const App: React.FC = () => {
     setRedoStack([]);
     setTransparentBg(false);
     showToast('已重置全部编辑');
+  };
+
+  // Bake existing layers into base canvas before geometric transform (rotate/flip/crop)
+  const bakeCurrentCanvas = (): HTMLCanvasElement | null => {
+    if (!originalCanvas) return null;
+    const baked = document.createElement('canvas');
+    baked.width = originalCanvas.width;
+    baked.height = originalCanvas.height;
+    const ctx = baked.getContext('2d')!;
+    renderLayersToCanvas(ctx, originalCanvas, layers);
+    return baked;
+  };
+
+  const handleRotate = (clockwise: boolean) => {
+    const baked = bakeCurrentCanvas();
+    if (!baked) {
+      showToast('请先导入图片');
+      return;
+    }
+    const rotated = rotateCanvas90(baked, clockwise);
+    setOriginalCanvas(rotated);
+    setLayers([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    setCropRect(null);
+    showToast(clockwise ? '已顺时针旋转 90°' : '已逆时针旋转 90°');
+  };
+
+  const handleFlip = (horizontal: boolean) => {
+    const baked = bakeCurrentCanvas();
+    if (!baked) {
+      showToast('请先导入图片');
+      return;
+    }
+    const flipped = flipCanvas(baked, horizontal);
+    setOriginalCanvas(flipped);
+    setLayers([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    setCropRect(null);
+    showToast(horizontal ? '已水平镜像翻转' : '已垂直镜像翻转');
+  };
+
+  const handleSelectCropAspect = (aspect: CropAspect) => {
+    setCropAspect(aspect);
+    if (!originalCanvas) return;
+    if (aspect === 'free') {
+      setCropRect({
+        x: Math.round(originalCanvas.width * 0.1),
+        y: Math.round(originalCanvas.height * 0.1),
+        w: Math.round(originalCanvas.width * 0.8),
+        h: Math.round(originalCanvas.height * 0.8),
+      });
+      return;
+    }
+    const ratios: Record<Exclude<CropAspect, 'free'>, number> = {
+      '1:1': 1,
+      '4:3': 4 / 3,
+      '16:9': 16 / 9,
+      '3:4': 3 / 4,
+    };
+    const r = ratios[aspect];
+    const cw = originalCanvas.width;
+    const ch = originalCanvas.height;
+    let w = cw * 0.82;
+    let h = w / r;
+    if (h > ch * 0.82) {
+      h = ch * 0.82;
+      w = h * r;
+    }
+    setCropRect({
+      x: Math.round((cw - w) / 2),
+      y: Math.round((ch - h) / 2),
+      w: Math.round(w),
+      h: Math.round(h),
+    });
+  };
+
+  const handleApplyCrop = () => {
+    if (!cropRect || cropRect.w < 10 || cropRect.h < 10) {
+      showToast('请先在画布上框选裁剪区域');
+      return;
+    }
+    const baked = bakeCurrentCanvas();
+    if (!baked) return;
+    const cropped = cropCanvas(baked, cropRect);
+    setOriginalCanvas(cropped);
+    setLayers([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    setCropRect(null);
+    showToast(`裁剪完成：${cropped.width} × ${cropped.height}`);
   };
 
   const handleQuickSmartMosaic = () => {
@@ -345,6 +454,7 @@ export const App: React.FC = () => {
 
   const modeItems: { id: EditorMode; label: string; icon: React.ReactNode }[] = [
     { id: 'process', label: '图像处理', icon: <Sparkles size={19} /> },
+    { id: 'transform', label: '裁剪旋转', icon: <Crop size={19} /> },
     { id: 'mosaic', label: '快速打码', icon: <Grid2x2 size={19} /> },
     { id: 'annotate', label: '快速批注', icon: <ArrowUpRight size={19} /> },
     { id: 'pen', label: '钢笔', icon: <PenTool size={19} /> },
@@ -355,6 +465,11 @@ export const App: React.FC = () => {
     if (compareOriginal) return '正在预览原图';
     if (mode === 'process') {
       return processStats ? processStats.summary : '原图预览 · 请在右侧选择处理算法';
+    }
+    if (mode === 'transform') {
+      return cropRect
+        ? `裁剪选区：${Math.round(cropRect.w)} × ${Math.round(cropRect.h)}`
+        : '裁剪与变换 · 在画布拖拽框选裁剪区域，或直接旋转/翻转';
     }
     if (mode === 'mosaic') {
       const count = layers.filter(
@@ -550,6 +665,10 @@ export const App: React.FC = () => {
               originalCanvas={rawOriginalCanvas}
               layers={layers}
               mode={mode}
+              cropRect={cropRect}
+              cropAspect={cropAspect}
+              accentHex={themeSeed.hex}
+              onChangeCropRect={setCropRect}
               mosaicShape={mosaicShape}
               mosaicEffect={mosaicEffect}
               mosaicPixelSize={mosaicPixelSize}
@@ -746,6 +865,99 @@ export const App: React.FC = () => {
                   应用处理结果
                 </mdui-button>
               </div>
+            </>
+          )}
+
+          {mode === 'transform' && (
+            <>
+              <div className="panel-header">
+                <span className="panel-title">裁剪与旋转翻转</span>
+                <span className="panel-sub">
+                  {cropRect ? `${Math.round(cropRect.w)} × ${Math.round(cropRect.h)}` : '拖拽画布框选裁剪'}
+                </span>
+              </div>
+
+              <div className="slider-block">
+                <div className="slider-label-row">
+                  <span>旋转与镜像翻转</span>
+                </div>
+                <div className="chip-row">
+                  <button
+                    className="tool-chip"
+                    onClick={() => handleRotate(false)}
+                  >
+                    <RotateCcw size={14} /> 逆时针 90°
+                  </button>
+                  <button
+                    className="tool-chip"
+                    onClick={() => handleRotate(true)}
+                  >
+                    <RotateCw size={14} /> 顺时针 90°
+                  </button>
+                  <button
+                    className="tool-chip"
+                    onClick={() => handleFlip(true)}
+                  >
+                    <FlipHorizontal2 size={14} /> 水平镜像
+                  </button>
+                  <button
+                    className="tool-chip"
+                    onClick={() => handleFlip(false)}
+                  >
+                    <FlipVertical2 size={14} /> 垂直镜像
+                  </button>
+                </div>
+              </div>
+
+              <div className="slider-block">
+                <div className="slider-label-row">
+                  <span>裁剪比例</span>
+                </div>
+                <div className="chip-row">
+                  {(
+                    [
+                      ['free', '自由'],
+                      ['1:1', '1:1'],
+                      ['4:3', '4:3'],
+                      ['16:9', '16:9'],
+                      ['3:4', '3:4'],
+                    ] as [CropAspect, string][]
+                  ).map(([aspect, label]) => (
+                    <button
+                      key={aspect}
+                      className={`tool-chip ${cropAspect === aspect && cropRect ? 'active' : ''}`}
+                      onClick={() => handleSelectCropAspect(aspect)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="panel-actions-row">
+                <mdui-button
+                  variant="outlined"
+                  disabled={!cropRect || undefined}
+                  onClick={() => setCropRect(null)}
+                >
+                  取消选区
+                </mdui-button>
+                <mdui-button
+                  variant="filled"
+                  disabled={!cropRect || undefined}
+                  onClick={handleApplyCrop}
+                >
+                  应用裁剪
+                </mdui-button>
+              </div>
+
+              <mdui-button
+                variant="tonal"
+                disabled={!originalCanvas || undefined}
+                onClick={handleRestoreOriginal}
+              >
+                还原为原始图片
+              </mdui-button>
             </>
           )}
 

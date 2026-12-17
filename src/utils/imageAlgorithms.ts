@@ -1,4 +1,4 @@
-import type { LayerItem, Point, ProcessAlgorithm, ProcessStats } from '../types/editor';
+import type { CropRect, LayerItem, Point, ProcessAlgorithm, ProcessStats } from '../types/editor';
 
 export function createDemoCanvas(width = 1080, height = 780): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -899,4 +899,137 @@ function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
   const n = parseInt(clean, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export function rotateCanvas90(
+  source: HTMLCanvasElement,
+  clockwise: boolean
+): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = source.height;
+  out.height = source.width;
+  const ctx = out.getContext('2d')!;
+  ctx.save();
+  if (clockwise) {
+    ctx.translate(out.width, 0);
+    ctx.rotate(Math.PI / 2);
+  } else {
+    ctx.translate(0, out.height);
+    ctx.rotate(-Math.PI / 2);
+  }
+  ctx.drawImage(source, 0, 0);
+  ctx.restore();
+  return out;
+}
+
+export function flipCanvas(
+  source: HTMLCanvasElement,
+  horizontal: boolean
+): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = source.width;
+  out.height = source.height;
+  const ctx = out.getContext('2d')!;
+  ctx.save();
+  if (horizontal) {
+    ctx.translate(out.width, 0);
+    ctx.scale(-1, 1);
+  } else {
+    ctx.translate(0, out.height);
+    ctx.scale(1, -1);
+  }
+  ctx.drawImage(source, 0, 0);
+  ctx.restore();
+  return out;
+}
+
+export function cropCanvas(
+  source: HTMLCanvasElement,
+  rect: CropRect
+): HTMLCanvasElement {
+  const x = Math.max(0, Math.min(source.width - 1, Math.round(rect.x)));
+  const y = Math.max(0, Math.min(source.height - 1, Math.round(rect.y)));
+  const w = Math.max(1, Math.min(source.width - x, Math.round(rect.w)));
+  const h = Math.max(1, Math.min(source.height - y, Math.round(rect.h)));
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d')!;
+  ctx.drawImage(source, x, y, w, h, 0, 0, w, h);
+  return out;
+}
+
+export function drawCropOverlay(
+  ctx: CanvasRenderingContext2D,
+  rect: CropRect,
+  accentHex: string
+): void {
+  const cw = ctx.canvas.width;
+  const ch = ctx.canvas.height;
+  const x = Math.max(0, Math.min(cw, rect.x));
+  const y = Math.max(0, Math.min(ch, rect.y));
+  const w = Math.max(1, Math.min(cw - x, rect.w));
+  const h = Math.max(1, Math.min(ch - y, rect.h));
+
+  ctx.save();
+  // Dim outside crop area
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+  ctx.fillRect(0, 0, cw, y);
+  ctx.fillRect(0, y + h, cw, ch - (y + h));
+  ctx.fillRect(0, y, x, h);
+  ctx.fillRect(x + w, y, cw - (x + w), h);
+
+  // Rule of thirds guide lines
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.lineWidth = Math.max(1, cw / 900);
+  ctx.beginPath();
+  ctx.moveTo(x + w / 3, y);
+  ctx.lineTo(x + w / 3, y + h);
+  ctx.moveTo(x + (w * 2) / 3, y);
+  ctx.lineTo(x + (w * 2) / 3, y + h);
+  ctx.moveTo(x, y + h / 3);
+  ctx.lineTo(x + w, y + h / 3);
+  ctx.moveTo(x, y + (h * 2) / 3);
+  ctx.lineTo(x + w, y + (h * 2) / 3);
+  ctx.stroke();
+
+  // Crop border
+  const bw = Math.max(2.5, cw / 340);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = bw;
+  ctx.strokeRect(x, y, w, h);
+
+  // Corner handles
+  const r = Math.max(6, cw / 150);
+  const corners: [number, number][] = [
+    [x, y],
+    [x + w, y],
+    [x, y + h],
+    [x + w, y + h],
+  ];
+  for (const [cx, cy] of corners) {
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  // Size badge
+  const label = `${Math.round(w)} × ${Math.round(h)}`;
+  const fontSize = Math.max(14, Math.round(cw / 56));
+  ctx.font = `bold ${fontSize}px "Microsoft YaHei", sans-serif`;
+  const tw = ctx.measureText(label).width + 16;
+  const th = fontSize + 10;
+  const bx = Math.min(cw - tw - 4, Math.max(4, x));
+  const by = y - th - 6 > 4 ? y - th - 6 : y + 6;
+  ctx.fillStyle = accentHex;
+  roundRect(ctx, bx, by, tw, th, 6);
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, bx + 8, by + th / 2);
+  ctx.restore();
 }

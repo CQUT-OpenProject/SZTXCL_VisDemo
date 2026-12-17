@@ -635,7 +635,7 @@ body,
 /* Mobile Bottom Navigation Bar */
 .mobile-nav {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   height: 68px;
   background: rgb(var(--mdui-color-surface-container));
   border-top: 1px solid rgb(var(--mdui-color-outline-variant));
@@ -657,7 +657,7 @@ body,
 }
 
 .nav-pill {
-  width: 56px;
+  width: 48px;
   height: 30px;
   border-radius: 15px;
   display: flex;
