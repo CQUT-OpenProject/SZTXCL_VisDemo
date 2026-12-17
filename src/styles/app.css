@@ -413,7 +413,53 @@ body,
   gap: 10px;
   max-height: 250px;
   overflow-y: auto;
+  overflow-x: hidden;
   flex-shrink: 0;
+}
+
+.empty-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-radius: 16px;
+  background: rgb(var(--mdui-color-surface-container-low));
+  border: 1.5px dashed rgb(var(--mdui-color-outline-variant));
+  padding: 24px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.empty-stage:hover,
+.empty-stage.drag-over {
+  border-color: rgb(var(--mdui-color-primary));
+  background: rgb(var(--mdui-color-surface-container));
+}
+
+.empty-stage-icon {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  background: rgb(var(--mdui-color-primary-container));
+  color: rgb(var(--mdui-color-on-primary-container));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-stage-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: rgb(var(--mdui-color-on-surface));
+}
+
+.empty-stage-desc {
+  font-size: 12px;
+  color: rgb(var(--mdui-color-on-surface-variant));
 }
 
 .panel-header {

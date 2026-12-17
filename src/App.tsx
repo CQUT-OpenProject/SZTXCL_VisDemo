@@ -26,7 +26,6 @@ import {
   type ProcessStats,
 } from './types/editor';
 import {
-  createDemoCanvas,
   renderLayersToCanvas,
   runImageProcessing,
 } from './utils/imageAlgorithms';
@@ -40,13 +39,13 @@ const ALGORITHM_LABELS: Record<ProcessAlgorithm, string> = {
 };
 
 export const App: React.FC = () => {
-  // Source & Processed Image State
-  const [originalCanvas, setOriginalCanvas] = useState<HTMLCanvasElement>(() =>
-    createDemoCanvas()
-  );
-  const [fileName, setFileName] = useState('demo_house.png');
+  // Source & Processed Image State (start empty, no default demo photo)
+  const [rawOriginalCanvas, setRawOriginalCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [originalCanvas, setOriginalCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [fileName, setFileName] = useState('');
   const [processedCanvas, setProcessedCanvas] = useState<HTMLCanvasElement | null>(null);
   const [processStats, setProcessStats] = useState<ProcessStats | null>(null);
+  const [emptyDragOver, setEmptyDragOver] = useState(false);
 
   // Editor Mode & Theme State
   const [mode, setMode] = useState<EditorMode>('process');
@@ -54,8 +53,8 @@ export const App: React.FC = () => {
   const [isDark, setIsDark] = useState(false);
   const [themePopoverOpen, setThemePopoverOpen] = useState(false);
 
-  // Processing Controls
-  const [algorithm, setAlgorithm] = useState<ProcessAlgorithm>('segment');
+  // Processing Controls (null = no algorithm active by default)
+  const [algorithm, setAlgorithm] = useState<ProcessAlgorithm | null>(null);
   const [threshold, setThreshold] = useState(65);
   const [maskOpacity, setMaskOpacity] = useState(45);
   const [transparentBg, setTransparentBg] = useState(false);
@@ -92,9 +91,13 @@ export const App: React.FC = () => {
     applyMduiTheme(isDark);
   }, [isDark]);
 
-  // Run image processing live when in process mode or parameters change
+  // Only preview image processing when user explicitly selects an algorithm in process mode
   useEffect(() => {
-    if (mode !== 'process') return;
+    if (!originalCanvas || mode !== 'process' || !algorithm) {
+      setProcessedCanvas(null);
+      setProcessStats(null);
+      return;
+    }
     const { canvas, stats } = runImageProcessing(originalCanvas, {
       algorithm,
       threshold,
@@ -107,9 +110,19 @@ export const App: React.FC = () => {
   }, [originalCanvas, algorithm, threshold, maskOpacity, transparentBg, themeSeed.hex, mode]);
 
   const activeBaseCanvas = useMemo(
-    () => processedCanvas ?? originalCanvas,
-    [processedCanvas, originalCanvas]
+    () => (mode === 'process' && processedCanvas ? processedCanvas : originalCanvas),
+    [mode, processedCanvas, originalCanvas]
   );
+
+  // Switch mode: clear any unapplied algorithm preview so other tabs always show the clean image
+  const handleSwitchMode = (nextMode: EditorMode) => {
+    if (nextMode !== 'process') {
+      setAlgorithm(null);
+      setProcessedCanvas(null);
+      setProcessStats(null);
+    }
+    setMode(nextMode);
+  };
 
   // Desktop keyboard shortcuts
   useEffect(() => {
@@ -129,16 +142,16 @@ export const App: React.FC = () => {
       }
       const key = e.key.toLowerCase();
       if (key === 'r') {
-        setMode('annotate');
+        handleSwitchMode('annotate');
         setAnnotateTool('rect');
       } else if (key === 'a') {
-        setMode('annotate');
+        handleSwitchMode('annotate');
         setAnnotateTool('arrow');
       } else if (key === 'p') {
-        setMode('pen');
+        handleSwitchMode('pen');
         setPenStyle('ballpoint');
       } else if (key === 'm') {
-        setMode('mosaic');
+        handleSwitchMode('mosaic');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -180,7 +193,6 @@ export const App: React.FC = () => {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        // Cap max dimension at 1600px for smooth real-time Canvas pixel processing on mobile
         const maxEdge = 1600;
         const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
         const c = document.createElement('canvas');
@@ -188,8 +200,17 @@ export const App: React.FC = () => {
         c.height = Math.max(1, Math.round(img.height * scale));
         const ctx = c.getContext('2d')!;
         ctx.drawImage(img, 0, 0, c.width, c.height);
+
+        const rawCopy = document.createElement('canvas');
+        rawCopy.width = c.width;
+        rawCopy.height = c.height;
+        rawCopy.getContext('2d')!.drawImage(c, 0, 0);
+
+        setRawOriginalCanvas(rawCopy);
         setOriginalCanvas(c);
+        setAlgorithm(null);
         setProcessedCanvas(null);
+        setProcessStats(null);
         setLayers([]);
         setUndoStack([]);
         setRedoStack([]);
@@ -203,27 +224,57 @@ export const App: React.FC = () => {
   };
 
   const handleApplyProcessing = () => {
-    if (!processedCanvas) return;
+    if (!processedCanvas || !algorithm) {
+      showToast('请先选择一种图像处理算法');
+      return;
+    }
     const merged = document.createElement('canvas');
     merged.width = processedCanvas.width;
     merged.height = processedCanvas.height;
     merged.getContext('2d')!.drawImage(processedCanvas, 0, 0);
     setOriginalCanvas(merged);
+    setAlgorithm(null);
+    setProcessedCanvas(null);
+    setProcessStats(null);
     showToast(`已应用「${ALGORITHM_LABELS[algorithm]}」结果`);
   };
 
-  const handleResetOriginal = () => {
+  const handleRestoreOriginal = () => {
+    if (!rawOriginalCanvas) return;
+    const restored = document.createElement('canvas');
+    restored.width = rawOriginalCanvas.width;
+    restored.height = rawOriginalCanvas.height;
+    restored.getContext('2d')!.drawImage(rawOriginalCanvas, 0, 0);
+    setOriginalCanvas(restored);
+    setAlgorithm(null);
     setProcessedCanvas(null);
+    setProcessStats(null);
+    setTransparentBg(false);
+    showToast('已还原为原始图片');
+  };
+
+  const handleResetAll = () => {
+    if (!rawOriginalCanvas) return;
+    const restored = document.createElement('canvas');
+    restored.width = rawOriginalCanvas.width;
+    restored.height = rawOriginalCanvas.height;
+    restored.getContext('2d')!.drawImage(rawOriginalCanvas, 0, 0);
+    setOriginalCanvas(restored);
+    setAlgorithm(null);
+    setProcessedCanvas(null);
+    setProcessStats(null);
     setLayers([]);
     setUndoStack([]);
     setRedoStack([]);
     setTransparentBg(false);
-    setOriginalCanvas(createDemoCanvas());
-    setFileName('demo_house.png');
-    showToast('已重置画布');
+    showToast('已重置全部编辑');
   };
 
   const handleQuickSmartMosaic = () => {
+    if (!activeBaseCanvas) {
+      showToast('请先导入图片');
+      return;
+    }
     const w = activeBaseCanvas.width;
     const h = activeBaseCanvas.height;
     handleAddLayer({
@@ -240,6 +291,10 @@ export const App: React.FC = () => {
   };
 
   const handleExportImage = () => {
+    if (!activeBaseCanvas) {
+      showToast('请先导入图片再导出');
+      return;
+    }
     const out = document.createElement('canvas');
     out.width = activeBaseCanvas.width;
     out.height = activeBaseCanvas.height;
@@ -250,7 +305,7 @@ export const App: React.FC = () => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const base = fileName.replace(/\.[^.]+$/, '');
+      const base = (fileName || 'image').replace(/\.[^.]+$/, '');
       a.href = url;
       a.download = `${base}-edited.png`;
       document.body.appendChild(a);
@@ -269,12 +324,17 @@ export const App: React.FC = () => {
   ];
 
   const statusText = useMemo(() => {
+    if (!originalCanvas) return '暂无图片 · 请导入图片开始编辑';
     if (compareOriginal) return '正在预览原图';
-    if (mode === 'process' && processStats) return processStats.summary;
-    if (mode === 'mosaic') return `快速打码 · 已添加 ${layers.filter((l) => l.kind.includes('mosaic') || l.kind === 'blur-rect').length} 处`;
-    if (mode === 'annotate') return `快速批注 · 拖拽绘制矩形框 / 箭头`;
-    return `简易钢笔 · 平滑手绘曲线`;
-  }, [compareOriginal, mode, processStats, layers]);
+    if (mode === 'process') {
+      return processStats ? processStats.summary : '原图预览 · 请在右侧选择处理算法';
+    }
+    if (mode === 'mosaic') {
+      return `快速打码 · 已添加 ${layers.filter((l) => l.kind.includes('mosaic') || l.kind === 'blur-rect').length} 处`;
+    }
+    if (mode === 'annotate') return '快速批注 · 拖拽绘制矩形框 / 箭头';
+    return '简易钢笔 · 平滑手绘曲线';
+  }, [originalCanvas, compareOriginal, mode, processStats, layers]);
 
   return (
     <div className="app-shell">
@@ -311,11 +371,13 @@ export const App: React.FC = () => {
             style={{ height: '34px', fontSize: '12px' }}
             onClick={() => fileInputRef.current?.click()}
           >
-            上传 / 替换图片
+            {originalCanvas ? '替换图片' : '导入图片'}
           </mdui-button>
 
           <span className="meta-pill desktop-only">
-            {fileName} · {originalCanvas.width} × {originalCanvas.height}
+            {originalCanvas
+              ? `${fileName} · ${originalCanvas.width} × ${originalCanvas.height}`
+              : '未导入图片'}
           </span>
         </div>
 
@@ -351,6 +413,7 @@ export const App: React.FC = () => {
 
           <mdui-button
             variant="filled"
+            disabled={!originalCanvas || undefined}
             style={{ height: '34px', fontSize: '12px' }}
             onClick={handleExportImage}
           >
@@ -411,7 +474,7 @@ export const App: React.FC = () => {
               <button
                 key={item.id}
                 className={`nav-item-btn ${mode === item.id ? 'active' : ''}`}
-                onClick={() => setMode(item.id)}
+                onClick={() => handleSwitchMode(item.id)}
               >
                 <span className="nav-pill">{item.icon}</span>
                 <span>{item.label}</span>
@@ -421,7 +484,8 @@ export const App: React.FC = () => {
           <button
             className="nav-item-btn"
             title="重置全部修改"
-            onClick={handleResetOriginal}
+            disabled={!originalCanvas}
+            onClick={handleResetAll}
           >
             <span className="nav-pill">
               <RotateCcw size={18} />
@@ -435,34 +499,76 @@ export const App: React.FC = () => {
           <div className="canvas-status-row">
             <span className="status-pill">{statusText}</span>
             <span className="meta-pill">
-              {layers.length > 0 ? `${layers.length} 个标注图层` : `${originalCanvas.width} × ${originalCanvas.height}`}
+              {!originalCanvas
+                ? '无图片'
+                : layers.length > 0
+                  ? `${layers.length} 个标注图层`
+                  : `${originalCanvas.width} × ${originalCanvas.height}`}
             </span>
           </div>
 
-          <EditorCanvas
-            baseCanvas={activeBaseCanvas}
-            originalCanvas={originalCanvas}
-            layers={layers}
-            mode={mode}
-            mosaicStyle={mosaicStyle}
-            mosaicPixelSize={mosaicPixelSize}
-            mosaicBrushSize={mosaicBrushSize}
-            annotateTool={annotateTool}
-            penStyle={penStyle}
-            strokeColor={strokeColor}
-            strokeWidth={strokeWidth}
-            zoom={zoom}
-            compareOriginal={compareOriginal}
-            onAddLayer={handleAddLayer}
-            onRemoveLayer={handleRemoveLayer}
-            onDropFile={handleLoadImageFile}
-            canvasRef={canvasRef}
-          />
+          {activeBaseCanvas && rawOriginalCanvas ? (
+            <EditorCanvas
+              baseCanvas={activeBaseCanvas}
+              originalCanvas={rawOriginalCanvas}
+              layers={layers}
+              mode={mode}
+              mosaicStyle={mosaicStyle}
+              mosaicPixelSize={mosaicPixelSize}
+              mosaicBrushSize={mosaicBrushSize}
+              annotateTool={annotateTool}
+              penStyle={penStyle}
+              strokeColor={strokeColor}
+              strokeWidth={strokeWidth}
+              zoom={zoom}
+              compareOriginal={compareOriginal}
+              onAddLayer={handleAddLayer}
+              onRemoveLayer={handleRemoveLayer}
+              onDropFile={handleLoadImageFile}
+              canvasRef={canvasRef}
+            />
+          ) : (
+            <div
+              className={`empty-stage ${emptyDragOver ? 'drag-over' : ''}`}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setEmptyDragOver(true);
+              }}
+              onDragLeave={() => setEmptyDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setEmptyDragOver(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file && file.type.startsWith('image/')) {
+                  handleLoadImageFile(file);
+                }
+              }}
+            >
+              <div className="empty-stage-icon">
+                <ImagePlus size={28} />
+              </div>
+              <div className="empty-stage-title">暂无图片，请导入图片</div>
+              <div className="empty-stage-desc">
+                点击此处选择本地图片，或直接将图片拖拽到画布区域（纯本地离线处理）
+              </div>
+              <mdui-button
+                variant="filled"
+                onClick={(e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  fileInputRef.current?.click();
+                }}
+              >
+                选择本地图片
+              </mdui-button>
+            </div>
+          )}
 
           <div className="canvas-bottom-bar">
             <div className="floating-pill">
               <button
                 className="mini-action-btn"
+                disabled={!originalCanvas}
                 onClick={() => setZoom((z) => Math.max(50, z - 25))}
               >
                 －
@@ -470,12 +576,14 @@ export const App: React.FC = () => {
               <span>{zoom}%</span>
               <button
                 className="mini-action-btn"
+                disabled={!originalCanvas}
                 onClick={() => setZoom((z) => Math.min(200, z + 25))}
               >
                 ＋
               </button>
               <button
                 className="mini-action-btn desktop-only"
+                disabled={!originalCanvas}
                 onClick={() => setZoom(100)}
               >
                 适应
@@ -488,6 +596,7 @@ export const App: React.FC = () => {
 
             <button
               className="compare-btn"
+              disabled={!originalCanvas}
               onPointerDown={() => setCompareOriginal(true)}
               onPointerUp={() => setCompareOriginal(false)}
               onPointerLeave={() => setCompareOriginal(false)}
@@ -504,7 +613,9 @@ export const App: React.FC = () => {
             <>
               <div className="panel-header">
                 <span className="panel-title">图像处理示例</span>
-                <span className="panel-sub">当前：{ALGORITHM_LABELS[algorithm]}</span>
+                <span className="panel-sub">
+                  {algorithm ? `当前：${ALGORITHM_LABELS[algorithm]}` : '未启用算法（原图）'}
+                </span>
               </div>
 
               <div className="chip-row">
@@ -512,62 +623,80 @@ export const App: React.FC = () => {
                   <button
                     key={alg}
                     className={`tool-chip ${algorithm === alg ? 'active' : ''}`}
-                    onClick={() => setAlgorithm(alg)}
+                    onClick={() => {
+                      if (!originalCanvas) {
+                        showToast('请先导入图片');
+                        return;
+                      }
+                      setAlgorithm((prev) => (prev === alg ? null : alg));
+                    }}
                   >
                     {ALGORITHM_LABELS[alg]}
                   </button>
                 ))}
               </div>
 
-              <div className="slider-block">
-                <div className="slider-label-row">
-                  <span>{algorithm === 'segment' ? '分割边缘羽化阈值' : '算法灵敏度阈值'}</span>
-                  <span className="slider-value">{threshold}%</span>
-                </div>
-                <mdui-slider
-                  min="10"
-                  max="95"
-                  value={threshold}
-                  onInput={(e: React.FormEvent<HTMLElement>) =>
-                    setThreshold(Number((e.currentTarget as HTMLInputElement).value))
-                  }
-                />
-              </div>
-
-              {(algorithm === 'segment' || algorithm === 'edge') && (
-                <div className="slider-block">
-                  <div className="slider-label-row">
-                    <span>蒙版 / 叠加强度</span>
-                    <span className="slider-value">{maskOpacity}%</span>
+              {algorithm && (
+                <>
+                  <div className="slider-block">
+                    <div className="slider-label-row">
+                      <span>{algorithm === 'segment' ? '分割边缘羽化阈值' : '算法灵敏度阈值'}</span>
+                      <span className="slider-value">{threshold}%</span>
+                    </div>
+                    <mdui-slider
+                      min="10"
+                      max="95"
+                      value={threshold}
+                      onInput={(e: React.FormEvent<HTMLElement>) =>
+                        setThreshold(Number((e.currentTarget as HTMLInputElement).value))
+                      }
+                    />
                   </div>
-                  <mdui-slider
-                    min="0"
-                    max="100"
-                    value={maskOpacity}
-                    onInput={(e: React.FormEvent<HTMLElement>) =>
-                      setMaskOpacity(Number((e.currentTarget as HTMLInputElement).value))
-                    }
-                  />
-                </div>
-              )}
 
-              {algorithm === 'segment' && (
-                <div className="switch-row">
-                  <span>导出透明背景 PNG</span>
-                  <mdui-switch
-                    checked={transparentBg || undefined}
-                    onChange={(e: React.FormEvent<HTMLElement>) =>
-                      setTransparentBg(Boolean((e.currentTarget as HTMLInputElement).checked))
-                    }
-                  />
-                </div>
+                  {(algorithm === 'segment' || algorithm === 'edge') && (
+                    <div className="slider-block">
+                      <div className="slider-label-row">
+                        <span>蒙版 / 叠加强度</span>
+                        <span className="slider-value">{maskOpacity}%</span>
+                      </div>
+                      <mdui-slider
+                        min="0"
+                        max="100"
+                        value={maskOpacity}
+                        onInput={(e: React.FormEvent<HTMLElement>) =>
+                          setMaskOpacity(Number((e.currentTarget as HTMLInputElement).value))
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {algorithm === 'segment' && (
+                    <div className="switch-row">
+                      <span>导出透明背景 PNG</span>
+                      <mdui-switch
+                        checked={transparentBg || undefined}
+                        onChange={(e: React.FormEvent<HTMLElement>) =>
+                          setTransparentBg(Boolean((e.currentTarget as HTMLInputElement).checked))
+                        }
+                      />
+                    </div>
+                  )}
+                </>
               )}
 
               <div className="panel-actions-row">
-                <mdui-button variant="outlined" onClick={() => setProcessedCanvas(null)}>
+                <mdui-button
+                  variant="outlined"
+                  disabled={!originalCanvas || undefined}
+                  onClick={handleRestoreOriginal}
+                >
                   还原原图
                 </mdui-button>
-                <mdui-button variant="filled" onClick={handleApplyProcessing}>
+                <mdui-button
+                  variant="filled"
+                  disabled={!processedCanvas || undefined}
+                  onClick={handleApplyProcessing}
+                >
                   应用处理结果
                 </mdui-button>
               </div>
@@ -637,17 +766,25 @@ export const App: React.FC = () => {
               <div className="panel-actions-row">
                 <mdui-button
                   variant="outlined"
+                  disabled={layers.length === 0 || undefined}
                   onClick={() =>
                     commitLayers(
                       layers.filter(
-                        (l) => l.kind !== 'mosaic-rect' && l.kind !== 'mosaic-brush' && l.kind !== 'blur-rect'
+                        (l) =>
+                          l.kind !== 'mosaic-rect' &&
+                          l.kind !== 'mosaic-brush' &&
+                          l.kind !== 'blur-rect'
                       )
                     )
                   }
                 >
                   清空打码
                 </mdui-button>
-                <mdui-button variant="tonal" onClick={handleQuickSmartMosaic}>
+                <mdui-button
+                  variant="tonal"
+                  disabled={!originalCanvas || undefined}
+                  onClick={handleQuickSmartMosaic}
+                >
                   一键智能打码
                 </mdui-button>
               </div>
@@ -728,20 +865,23 @@ export const App: React.FC = () => {
                       清空全部
                     </button>
                   </div>
-                  {layers.slice(-5).reverse().map((l, idx) => (
-                    <div key={l.id} className="layer-row">
-                      <span>
-                        {l.label} #{layers.length - idx}
-                      </span>
-                      <button
-                        className="layer-delete-btn"
-                        title="删除图层"
-                        onClick={() => handleRemoveLayer(l.id)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  ))}
+                  {layers
+                    .slice(-5)
+                    .reverse()
+                    .map((l, idx) => (
+                      <div key={l.id} className="layer-row">
+                        <span>
+                          {l.label} #{layers.length - idx}
+                        </span>
+                        <button
+                          className="layer-delete-btn"
+                          title="删除图层"
+                          onClick={() => handleRemoveLayer(l.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
                 </div>
               )}
             </>
@@ -810,11 +950,16 @@ export const App: React.FC = () => {
               <div className="panel-actions-row">
                 <mdui-button
                   variant="outlined"
+                  disabled={layers.filter((l) => l.kind === 'pen').length === 0 || undefined}
                   onClick={() => commitLayers(layers.filter((l) => l.kind !== 'pen'))}
                 >
                   清除笔迹
                 </mdui-button>
-                <mdui-button variant="filled" onClick={handleExportImage}>
+                <mdui-button
+                  variant="filled"
+                  disabled={!originalCanvas || undefined}
+                  onClick={handleExportImage}
+                >
                   保存 PNG
                 </mdui-button>
               </div>
@@ -829,7 +974,7 @@ export const App: React.FC = () => {
           <button
             key={item.id}
             className={`nav-item-btn ${mode === item.id ? 'active' : ''}`}
-            onClick={() => setMode(item.id)}
+            onClick={() => handleSwitchMode(item.id)}
           >
             <span className="nav-pill">{item.icon}</span>
             <span>{item.label}</span>
