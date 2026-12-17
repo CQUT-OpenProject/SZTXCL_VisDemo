@@ -30,6 +30,9 @@ interface EditorCanvasProps {
   mosaicBlurRadius: number;
   mosaicBrushSize: number;
   annotateTool: AnnotateTool;
+  annotateText: string;
+  textFontSize: number;
+  textWithBg: boolean;
   penStyle: PenStyle;
   strokeColor: string;
   strokeWidth: number;
@@ -52,6 +55,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   mosaicBlurRadius,
   mosaicBrushSize,
   annotateTool,
+  annotateText,
+  textFontSize,
+  textWithBg,
   penStyle,
   strokeColor,
   strokeWidth,
@@ -259,6 +265,25 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           break;
         }
       }
+      return;
+    }
+
+    if (mode === 'annotate' && annotateTool === 'text') {
+      const content = annotateText.trim();
+      if (!content) return;
+      const scaleFactor = Math.max(1, baseCanvas.width / 760);
+      const preview = content.length > 8 ? `${content.slice(0, 8)}…` : content;
+      onAddLayer({
+        id: `text-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'text',
+        label: `文本：${preview}`,
+        x: Math.round(pt.x),
+        y: Math.round(pt.y),
+        text: content,
+        color: strokeColor,
+        fontSize: Math.round(textFontSize * scaleFactor),
+        withBackground: textWithBg,
+      });
       return;
     }
 

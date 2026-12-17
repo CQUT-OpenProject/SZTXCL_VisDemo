@@ -6,7 +6,7 @@ export type MosaicShape = 'rect' | 'brush';
 
 export type MosaicEffect = 'pixel' | 'blur';
 
-export type AnnotateTool = 'rect' | 'arrow' | 'pen' | 'eraser';
+export type AnnotateTool = 'rect' | 'arrow' | 'text' | 'pen' | 'eraser';
 
 export type PenStyle = 'ballpoint' | 'highlighter' | 'dashed' | 'eraser';
 
@@ -62,6 +62,17 @@ export type LayerItem =
       y2: number;
       color: string;
       strokeWidth: number;
+    }
+  | {
+      id: string;
+      kind: 'text';
+      label: string;
+      x: number;
+      y: number;
+      text: string;
+      color: string;
+      fontSize: number;
+      withBackground: boolean;
     }
   | {
       id: string;

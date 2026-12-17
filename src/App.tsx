@@ -11,6 +11,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Type,
   Undo2,
 } from 'lucide-react';
 import { EditorCanvas } from './components/EditorCanvas';
@@ -69,6 +70,9 @@ export const App: React.FC = () => {
 
   // Annotation & Pen Controls
   const [annotateTool, setAnnotateTool] = useState<AnnotateTool>('rect');
+  const [annotateText, setAnnotateText] = useState('重点标注');
+  const [textFontSize, setTextFontSize] = useState(26);
+  const [textWithBg, setTextWithBg] = useState(true);
   const [penStyle, setPenStyle] = useState<PenStyle>('ballpoint');
   const [strokeColor, setStrokeColor] = useState(STROKE_COLORS[0]);
   const [strokeWidth, setStrokeWidth] = useState(4);
@@ -150,6 +154,9 @@ export const App: React.FC = () => {
       } else if (key === 'a') {
         handleSwitchMode('annotate');
         setAnnotateTool('arrow');
+      } else if (key === 't') {
+        handleSwitchMode('annotate');
+        setAnnotateTool('text');
       } else if (key === 'p') {
         handleSwitchMode('pen');
         setPenStyle('ballpoint');
@@ -359,7 +366,11 @@ export const App: React.FC = () => {
       ).length;
       return `快速打码 · ${mosaicShape === 'rect' ? '矩形框' : '画笔'} + ${mosaicEffect === 'pixel' ? '块状马赛克' : '高斯模糊'} · 已添加 ${count} 处`;
     }
-    if (mode === 'annotate') return '快速批注 · 拖拽绘制矩形框 / 箭头';
+    if (mode === 'annotate') {
+      return annotateTool === 'text'
+        ? '快速批注 · 输入文本后点击画布任意位置放置'
+        : '快速批注 · 拖拽绘制矩形框 / 箭头 / 钢笔';
+    }
     return '简易钢笔 · 平滑手绘曲线';
   }, [originalCanvas, compareOriginal, mode, processStats, layers]);
 
@@ -546,6 +557,9 @@ export const App: React.FC = () => {
               mosaicBlurRadius={mosaicBlurRadius}
               mosaicBrushSize={mosaicBrushSize}
               annotateTool={annotateTool}
+              annotateText={annotateText}
+              textFontSize={textFontSize}
+              textWithBg={textWithBg}
               penStyle={penStyle}
               strokeColor={strokeColor}
               strokeWidth={strokeWidth}
@@ -873,7 +887,7 @@ export const App: React.FC = () => {
             <>
               <div className="panel-header">
                 <span className="panel-title">快速批注</span>
-                <span className="panel-sub">框选 · 箭头 · 钢笔</span>
+                <span className="panel-sub">框选 · 箭头 · 文本 · 钢笔</span>
               </div>
 
               <div className="chip-row">
@@ -890,6 +904,12 @@ export const App: React.FC = () => {
                   <ArrowUpRight size={14} /> 箭头
                 </button>
                 <button
+                  className={`tool-chip ${annotateTool === 'text' ? 'active' : ''}`}
+                  onClick={() => setAnnotateTool('text')}
+                >
+                  <Type size={14} /> 文本
+                </button>
+                <button
                   className={`tool-chip ${annotateTool === 'pen' ? 'active' : ''}`}
                   onClick={() => setAnnotateTool('pen')}
                 >
@@ -903,33 +923,117 @@ export const App: React.FC = () => {
                 </button>
               </div>
 
-              <div className="stroke-colors-row">
-                {STROKE_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    className={`color-dot-btn ${strokeColor === c ? 'active' : ''}`}
-                    style={{ background: c }}
-                    onClick={() => setStrokeColor(c)}
-                  />
-                ))}
-              </div>
-
               <div className="slider-block">
                 <div className="slider-label-row">
-                  <span>线条粗细</span>
-                  <span className="slider-value">{strokeWidth} px</span>
+                  <span>批注颜色</span>
+                  <span className="slider-value">{strokeColor.toUpperCase()}</span>
                 </div>
-                <mdui-slider
-                  min={2}
-                  max={14}
-                  step={1}
-                  value={strokeWidth}
-                  onInput={(e: React.FormEvent<HTMLElement>) => {
-                    const v = Number((e.currentTarget as HTMLInputElement).value);
-                    if (!Number.isNaN(v)) setStrokeWidth(Math.max(2, Math.min(14, Math.round(v))));
-                  }}
-                />
+                <div className="stroke-colors-row">
+                  {STROKE_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      className={`color-dot-btn ${strokeColor.toLowerCase() === c.toLowerCase() ? 'active' : ''}`}
+                      style={{ background: c }}
+                      onClick={() => setStrokeColor(c)}
+                    />
+                  ))}
+                  <label className="color-picker-wrap" title="自定义颜色选择器">
+                    <input
+                      type="color"
+                      className="color-picker-input"
+                      value={strokeColor}
+                      onChange={(e) => setStrokeColor(e.target.value)}
+                    />
+                    <span>自定义</span>
+                  </label>
+                </div>
               </div>
+
+              {annotateTool === 'text' ? (
+                <>
+                  <div className="slider-block">
+                    <div className="slider-label-row">
+                      <span>批注文本内容</span>
+                      <span className="slider-value">点击图片放置</span>
+                    </div>
+                    <textarea
+                      className="annotate-textarea"
+                      value={annotateText}
+                      placeholder="输入要添加的批注文字（支持换行），再点击图片放置..."
+                      onChange={(e) => setAnnotateText(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="slider-block">
+                    <div className="slider-label-row">
+                      <span>文字大小</span>
+                      <span className="slider-value">{textFontSize} px</span>
+                    </div>
+                    <mdui-slider
+                      min={14}
+                      max={64}
+                      step={1}
+                      value={textFontSize}
+                      onInput={(e: React.FormEvent<HTMLElement>) => {
+                        const v = Number((e.currentTarget as HTMLInputElement).value);
+                        if (!Number.isNaN(v)) setTextFontSize(Math.max(14, Math.min(64, Math.round(v))));
+                      }}
+                    />
+                  </div>
+
+                  <div className="switch-row">
+                    <span>文字半透明底框</span>
+                    <mdui-switch
+                      checked={textWithBg || undefined}
+                      onChange={(e: React.FormEvent<HTMLElement>) =>
+                        setTextWithBg(Boolean((e.currentTarget as HTMLInputElement).checked))
+                      }
+                    />
+                  </div>
+
+                  <mdui-button
+                    variant="tonal"
+                    disabled={!originalCanvas || !annotateText.trim() || undefined}
+                    onClick={() => {
+                      if (!activeBaseCanvas || !annotateText.trim()) return;
+                      const content = annotateText.trim();
+                      const scaleFactor = Math.max(1, activeBaseCanvas.width / 760);
+                      const preview = content.length > 8 ? `${content.slice(0, 8)}…` : content;
+                      handleAddLayer({
+                        id: `text-${Date.now()}`,
+                        kind: 'text',
+                        label: `文本：${preview}`,
+                        x: Math.round(activeBaseCanvas.width * 0.35),
+                        y: Math.round(activeBaseCanvas.height * 0.45),
+                        text: content,
+                        color: strokeColor,
+                        fontSize: Math.round(textFontSize * scaleFactor),
+                        withBackground: textWithBg,
+                      });
+                      showToast('已添加文本批注到画布');
+                    }}
+                  >
+                    添加到画布中心
+                  </mdui-button>
+                </>
+              ) : (
+                <div className="slider-block">
+                  <div className="slider-label-row">
+                    <span>线条粗细</span>
+                    <span className="slider-value">{strokeWidth} px</span>
+                  </div>
+                  <mdui-slider
+                    min={2}
+                    max={14}
+                    step={1}
+                    value={strokeWidth}
+                    onInput={(e: React.FormEvent<HTMLElement>) => {
+                      const v = Number((e.currentTarget as HTMLInputElement).value);
+                      if (!Number.isNaN(v)) setStrokeWidth(Math.max(2, Math.min(14, Math.round(v))));
+                    }}
+                  />
+                </div>
+              )}
 
               {layers.length > 0 && (
                 <div className="layer-list">

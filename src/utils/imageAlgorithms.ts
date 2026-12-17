@@ -555,6 +555,16 @@ export function renderLayersToCanvas(
       ctx.restore();
     } else if (layer.kind === 'arrow') {
       drawArrow(ctx, layer.x1, layer.y1, layer.x2, layer.y2, layer.color, layer.strokeWidth);
+    } else if (layer.kind === 'text') {
+      drawTextAnnotation(
+        ctx,
+        layer.x,
+        layer.y,
+        layer.text,
+        layer.color,
+        layer.fontSize,
+        layer.withBackground
+      );
     } else if (layer.kind === 'pen') {
       drawPenStroke(ctx, layer.points, layer.color, layer.strokeWidth, layer.penStyle);
     }
@@ -806,6 +816,52 @@ export function drawPenStroke(
   ctx.restore();
 }
 
+export function drawTextAnnotation(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  text: string,
+  color: string,
+  fontSize: number,
+  withBackground: boolean
+): void {
+  const lines = text.split(/\r?\n/).filter((line) => line.length > 0);
+  if (lines.length === 0) return;
+
+  ctx.save();
+  ctx.font = `bold ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+  ctx.textBaseline = 'top';
+  const lineHeight = Math.round(fontSize * 1.32);
+  let maxWidth = 0;
+  for (const line of lines) {
+    const w = ctx.measureText(line).width;
+    if (w > maxWidth) maxWidth = w;
+  }
+  const padX = Math.round(fontSize * 0.45);
+  const padY = Math.round(fontSize * 0.3);
+  const boxW = maxWidth + padX * 2;
+  const boxH = lines.length * lineHeight + padY * 2;
+
+  if (withBackground) {
+    ctx.fillStyle = 'rgba(20, 18, 24, 0.72)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(2, Math.round(fontSize / 12));
+    roundRect(ctx, x, y, boxW, boxH, Math.max(6, Math.round(fontSize * 0.25)));
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = color;
+  if (!withBackground) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 4;
+  }
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, x + padX, y + padY + idx * lineHeight);
+  });
+  ctx.restore();
+}
+
 export function hitTestLayer(layer: LayerItem, pt: Point, tolerance = 24): boolean {
   if (layer.kind === 'rect' || layer.kind === 'mosaic-rect' || layer.kind === 'blur-rect') {
     const x1 = Math.min(layer.x, layer.x + layer.w) - tolerance;
@@ -816,6 +872,17 @@ export function hitTestLayer(layer: LayerItem, pt: Point, tolerance = 24): boole
   }
   if (layer.kind === 'arrow') {
     return distToSegment(pt, { x: layer.x1, y: layer.y1 }, { x: layer.x2, y: layer.y2 }) <= tolerance;
+  }
+  if (layer.kind === 'text') {
+    const lines = layer.text.split(/\r?\n/);
+    const estW = Math.max(...lines.map((l) => l.length), 1) * layer.fontSize * 0.85 + layer.fontSize;
+    const estH = lines.length * layer.fontSize * 1.35 + layer.fontSize * 0.6;
+    return (
+      pt.x >= layer.x - tolerance &&
+      pt.x <= layer.x + estW + tolerance &&
+      pt.y >= layer.y - tolerance &&
+      pt.y <= layer.y + estH + tolerance
+    );
   }
   return layer.points.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) <= tolerance);
 }

@@ -546,6 +546,50 @@ body,
   box-shadow: 0 0 0 2px rgb(var(--mdui-color-surface));
 }
 
+.color-picker-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  background: rgb(var(--mdui-color-surface));
+  font-size: 11px;
+  color: rgb(var(--mdui-color-on-surface-variant));
+  cursor: pointer;
+}
+
+.color-picker-input {
+  width: 20px;
+  height: 20px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.annotate-textarea {
+  width: 100%;
+  min-height: 68px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid rgb(var(--mdui-color-outline));
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+  font-family: var(--app-font);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+
+.annotate-textarea:focus {
+  border-color: rgb(var(--mdui-color-primary));
+  box-shadow: 0 0 0 1px rgb(var(--mdui-color-primary));
+}
+
 .panel-actions-row {
   display: flex;
   gap: 8px;
