@@ -98,7 +98,7 @@ jobs:
           node-version: '22'
           cache: pnpm
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -107,12 +107,14 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
 
       - name: Install Android SDK 36 & NDK 27.1.12297006
         run: |
           sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> $GITHUB_ENV
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -128,7 +130,7 @@ jobs:
             echo "Missing required Android signing secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD"
             exit 1
           fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > src-tauri/gen/android/release.keystore
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > src-tauri/gen/android/release.keystore
           cat <<EOF > src-tauri/gen/android/keystore.properties
           storeFile=release.keystore
           storePassword=$ANDROID_KEYSTORE_PASSWORD
@@ -138,6 +140,7 @@ jobs:
 
       - name: Build Android APK
         run: |
+          chmod +x src-tauri/gen/android/gradlew
           CONFIG_FILE="$RUNNER_TEMP/tauri-release.json"
           printf '{"version":"%s"}' "$RELEASE_VERSION" > "$CONFIG_FILE"
           pnpm tauri android build --apk --config "$CONFIG_FILE"
@@ -145,9 +148,10 @@ jobs:
       - name: Package Android APK
         run: |
           mkdir -p release
-          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -type f | head -n 1)
+          APK_PATH=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -name "*.apk" ! -name "*-unsigned.apk" -type f | head -n 1)
           if [ -z "$APK_PATH" ]; then
-            echo "No APK found after build"
+            echo "No signed universal release APK found after build"
+            find src-tauri/gen/android/app/build/outputs/apk -type f || true
             exit 1
           fi
           cp "$APK_PATH" "release/ImageWorkshop-${RELEASE_VERSION}-android-universal.apk"

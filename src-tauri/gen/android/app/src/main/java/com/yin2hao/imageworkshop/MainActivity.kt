@@ -1,4 +1,4 @@
-package com.imageworkshop.app
+package com.yin2hao.imageworkshop
 
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge

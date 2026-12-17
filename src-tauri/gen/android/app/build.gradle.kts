@@ -24,10 +24,10 @@ val keystoreProperties = Properties().apply {
 android {
     compileSdk = 36
     ndkVersion = "27.1.12297006"
-    namespace = "com.imageworkshop.app"
+    namespace = "com.yin2hao.imageworkshop"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.imageworkshop.app"
+        applicationId = "com.yin2hao.imageworkshop"
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
