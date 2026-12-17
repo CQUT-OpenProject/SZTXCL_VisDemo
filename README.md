@@ -1,3 +1,8 @@
+软件工程数字图像处理（王华秋）实验4
+
+要求：
+用微信小程序或者App程序实现图像处理的一个示例，比如：图像分割、图像识别、图像匹配等等。要能方便下载和正常运行。
+
 # 图像工坊 (ImageWorkshop)
 
 基于 **React + TypeScript + MDUI (Material Design 3) + Tauri v2** 构建的跨平台轻量图像编辑器（支持 Web / Windows / Android）。
