@@ -400,7 +400,6 @@ export const App: React.FC = () => {
           </button>
           <div className="brand-text">
             <span className="brand-title">图像工坊</span>
-            <span className="brand-subtitle">MDUI 图像编辑器 · {themeSeed.name}</span>
           </div>
 
           <mdui-button
