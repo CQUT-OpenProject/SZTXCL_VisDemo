@@ -168,34 +168,23 @@ jobs:
     if: >-
       needs.normalize-version.outputs.valid == 'true' &&
       github.ref_name == format('v{0}', needs.normalize-version.outputs.version)
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       RELEASE_VERSION: ${{ needs.normalize-version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
 
-      - name: Prepare release notes
-        id: release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./scripts/release/prepare-release.ps1
-
-      - name: Publish GitHub release assets
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          name: ${{ steps.release.outputs.name }}
-          body_path: ${{ steps.release.outputs.body_path }}
+          name: ImageWorkshop ${{ env.RELEASE_VERSION }}
+          generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             release/ImageWorkshop-${{ env.RELEASE_VERSION }}-windows-x64-setup.exe
