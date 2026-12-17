@@ -2,8 +2,9 @@ name: Deploy GitHub Pages
 
 on:
   push:
-    tags-ignore:
-      - '*'
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
